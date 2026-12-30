@@ -142,6 +142,16 @@ try:
     c = ver("a.xlsx", "imagen.xlsx")[1]
     revisar("una imagen cambiada adentro de una planilla se nota", c["nivel"] == "unica" and "imágenes" in str(c["motivos"]), c)
 
+    # Lo de solo lectura, como todo lo que guarda git, también llega a la unión con su fecha.
+    for x in ("p1", "p2"):
+        for n in range(4):
+            poner(f"{x}/{n}.txt", f"renglón {n} de {x if n == 3 else 'las dos'}\n" * 9)
+        os.utime(f"{raiz}/{x}/3.txt", (1_700_000_000, 1_700_000_000))
+        os.chmod(f"{raiz}/{x}/3.txt", 0o444)
+    r = subprocess.run([LINAJE, "unir", "p1", "p2", "--en", "punidas"], cwd=raiz, capture_output=True, text=True, encoding="utf8")
+    hay = {os.path.relpath(os.path.join(b, f), raiz + "/punidas").replace("\\", "/"): os.path.getmtime(os.path.join(b, f)) for b, _, fs in os.walk(raiz + "/punidas") for f in fs}
+    revisar("los de solo lectura llegan a la unión", r.returncode == 0 and sum(v == 1_700_000_000 for v in hay.values()) == 2, (r.stdout, r.stderr, hay))
+
     # Archivos armados para ocupar toda la memoria al abrirlos: de pocos KB, gigantes por dentro.
     relleno = b"<w:p><w:r><w:t>" + b"a" * (1 << 20) + b"</w:t></w:r></w:p>"
     for n in ("bomba.docx", "bomba2.docx"):

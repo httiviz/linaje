@@ -169,7 +169,13 @@ if not WINDOWS:
             c.poner("Documentos/" + n, TEXTO)
         salidas = [c.correr("todo")[1], c.contestar(["n", "n"], "limpiar")[1], c.correr("ordenar", "documentos")[1],
                    c.correr(f"{c.raiz}/Documentos/nota.txt", f"{c.raiz}/Documentos/{malo}")[1]]
-        bien("un nombre armado a propósito no llega a la terminal", all("falso" in x or "ordenar" in x for x in salidas)
+        for x in ("a", "b"):
+            c.poner(f"Copias/{x}/{malo}", TEXTO + x)
+            c.poner(f"Copias/{x}/{vuelta}", TEXTO)
+        salidas += [c.correr("unir", f"{c.raiz}/Copias/a", f"{c.raiz}/Copias/b", "--en", f"{c.raiz}/Copias/c{malo[4:-4].replace(chr(10), '')}")[1],
+                    c.correr("ordenar", "documentos", "--si")[1], c.correr("deshacer")[1], c.correr("deshacer", "--si")[1],
+                    c.correr(f"{c.raiz}/no existe{malo}")[1], c.correr("--" + malo)[1]]
+        bien("un nombre armado a propósito no llega a la terminal", "falso" in salidas[0] and "falso" in salidas[1]
              and not any(m in x for x in salidas for m in ("\x1b]0;hola", "\x1b[2J", "\u202e")), repr(salidas))
 
 if WINDOWS:

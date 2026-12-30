@@ -86,12 +86,14 @@ fn llevar(desde: str, hasta: str, a: Archivo) needs { std.sys.Fs } fails { std.s
         std.sys.Fs.symlink(std.sys.Fs.read_link(desde)?, hasta)?
         return
     }
-    let _ = std.sys.Fs.copy_file_with(desde, hasta, std.sys.CopyOptions { overwrite: .FailIfExists })?
+    // En Windows el único permiso que se copia es el de solo lectura, que git le pone a todo lo suyo y que no deja cambiar la fecha.
+    let permisos: std.sys.CopyMode = if std.os.target() is .Windows { .Default } else { .Preserve }
+    let _ = std.sys.Fs.copy_file_with(desde, hasta, std.sys.CopyOptions { overwrite: .FailIfExists, mode: permisos })?
     let t = std.time.Timestamp { ns: a.fecha * 1000000000 }
     std.sys.Fs.set_times(hasta, .At { value: t }, .At { value: t })?
 }
 
-/// Copia una carpeta tal cual y comprueba cada archivo contra el original.
+/// Copia una carpeta tal cual y comprueba cada archivo contra el original. Lo que no se pudo queda en `fallas`.
 fn clonar(desde: str, hasta: str, mut fallas: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
     let faltan: Vec<str> = [""]
     while faltan.len() > 0 {
@@ -104,7 +106,10 @@ fn clonar(desde: str, hasta: str, mut fallas: Vec<str>) needs { std.sys.Fs } fai
                 .Dir => { faltan.push(ruta.clone()) },
                 .File | .Symlink => {
                     let a = Archivo { ruta: ruta.clone(), peso: s.len, fecha: segundos(s.modified), id: git.Oid.zero(.Sha1), enlace: s.kind == .Symlink }
-                    llevar("${desde}/${ruta}", "${hasta}/${ruta}", a)?
+                    llevar("${desde}/${ruta}", "${hasta}/${ruta}", a) catch { std.sys.IoError { .. } => {
+                        fallas.push("${desde}/${ruta}")
+                        continue
+                    } }
                     if !a.enlace {
                         let x = identidad("${desde}/${ruta}", s.len)?
                         let y = identidad("${hasta}/${ruta}", s.len)?

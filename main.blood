@@ -145,7 +145,8 @@ fn pintor() -> Pintor needs { std.sys.Env, std.sys.Stdio } {
 
 fn problema(s: str) -> u8 needs { std.sys.Stdio } {
     avisar("")
-    std.sys.Stdio.eprintln(s)
+    // Puede llevar el nombre de un archivo: va sin nada que le hable a la terminal.
+    for l in s.lines() { std.sys.Stdio.eprintln(limpio(l)) }
     2
 }
 
@@ -161,6 +162,16 @@ pub const ABRIR_PANTALLA: u8 = 101
 
 /// Hace lo pedido. 0 = todo bien, 1 = no quedó completo, 2 = no se pudo.
 pub fn correr(args: Vec<str>) -> u8
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, linaje.Avance, sistema.Nativo }
+{
+    try { atender(args)? } catch { std.sys.IoError { kind, path } => {
+        // Cerraron lo que estaba leyendo la salida, como en `linaje todo | head`: no hay a quién contarle nada.
+        if kind == .BrokenPipe { return 0 }
+        problema(if path == "" { "No pude terminar: ${por_que(kind)}." } else { "No pude terminar con $path: ${por_que(kind)}." })
+    } }
+}
+
+fn atender(args: Vec<str>) -> u8
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, linaje.Avance, sistema.Nativo } fails { std.sys.IoError }
 {
     if args.contains("--ayuda") || args.contains("--help") || args.contains("-h") || (args.len() == 1 && (args[0] == "ayuda" || args[0] == "help")) {
@@ -223,7 +234,7 @@ pub fn correr(args: Vec<str>) -> u8
     std.sys.Stdio.write_out(informe(f, v, p.todo, pintor()))?
     if p.html is .Some(h) {
         std.sys.Fs.write(h, std.bytes.of_str(pagina(juntar_datos(f, v))))?
-        std.sys.Stdio.write_out("\nInforme guardado en $h\n")?
+        std.sys.Stdio.write_out("\nInforme guardado en ${limpio(h)}\n")?
     }
     0
 }
@@ -330,7 +341,7 @@ fn ordenar(base: str, sin_preguntar: bool) -> u8
     }
     let o: Ordenado = acomodar(p, std.sys.Clock.wall().ns / 1000000)
     std.sys.Stdio.write_out("\nListo: ${cuantos(o.movidos, "archivo ordenado", "archivos ordenados")}. Si te arrepentís: linaje deshacer\n")?
-    for a in o.avisos { std.sys.Stdio.write_out("  $a\n")? }
+    for a in o.avisos { std.sys.Stdio.write_out("  ${limpio(a)}\n")? }
     if o.avisos.len() == 0 { 0 } else { 1 }
 }
 
@@ -402,13 +413,13 @@ fn hacer_union(f: Familia, v: Vec<Veredicto>, p: Pedidos) -> u8
     avisar("Juntando todo en $destino...")
     let u: Union = unir(f, v, principal, destino, p.mezclar)?
     avisar("")
-    let s: str = "Listo: $destino\n"
+    let s: str = "Listo: ${limpio(destino)}\n"
     s.push("  Es ${f.copias[principal].nombre}, con ${cuantos(u.copiados, "archivo", "archivos")}.\n")
     if u.aparte > 0 {
         let donde: str = if p.mezclar { "en su lugar cuando estaba libre, y si no en \"$APARTE\"" } else { "en \"$APARTE\"" }
         s.push("  ${cuantos(u.aparte, "archivo venía", "archivos venían")} de las otras copias: $donde.\n")
     }
-    for a in u.avisos { s.push("  $a\n") }
+    for a in u.avisos { s.push("  ${limpio(a)}\n") }
     if u.fallas.len() == 0 {
         s.push("  Volví a leer todo lo copiado y es idéntico a las originales.\n")
         s.push("  Las originales siguen donde estaban.\n")
@@ -484,7 +495,7 @@ fn mostrar_busqueda(raiz: str, que: Clase, p: Pedidos) -> u8
     std.sys.Stdio.write_out(contar_busqueda(h, casos, corta(raiz, casa()), p.todo, pintor(), mi_comando()))?
     if p.html is .Some(x) {
         std.sys.Fs.write(x, std.bytes.of_str(pagina_de_busqueda(datos)))?
-        std.sys.Stdio.write_out("\nInforme guardado en $x\n")?
+        std.sys.Stdio.write_out("\nInforme guardado en ${limpio(x)}\n")?
     } else if casos.len() > 0 {
         let aca: str = que.clave()
         std.sys.Stdio.write_out("  Para verlo en el navegador: ${mi_comando()} $aca${rutas_en_linea([raiz.clone()])} --html copias.html\n")?

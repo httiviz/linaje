@@ -72,7 +72,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Proc
     let en: bool = ingles ?? va_en_ingles()
     let r: u8 = 0
     provide { sistema.Nativo, sistema.Disco, std.tasks.PoolTasks, linaje.Avance.Renglon, linaje_en.Avance.Renglon } {
-        r = if en { linaje_en.correr(args)? } else { correr(args)? }
+        r = if en { linaje_en.correr(args) } else { correr(args) }
     }
     if r != ABRIR_PANTALLA { return r }
     provide { sistema.Nativo, sistema.Disco, std.tasks.PoolTasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys } {

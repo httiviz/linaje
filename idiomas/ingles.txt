@@ -1498,6 +1498,12 @@ Everything can also be asked for by typing a command, without opening this scree
 |{1} no es una carpeta ni un archivo que pueda leer.|
 |{1} is not a folder or a file I can read.|
 
+|No pude terminar: {1}.|
+|I could not finish: {1}.|
+
+|No pude terminar con {1}: {2}.|
+|I could not finish with {1}: {2}.|
+
 == página ==
 |<html lang="es">|
 |<html lang="en">|
