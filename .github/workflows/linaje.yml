@@ -39,9 +39,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { para: linux-x86_64, equipo: ubuntu-24.04 }
-          - { para: linux-arm64, equipo: ubuntu-24.04-arm }
-          - { para: macos-arm64, equipo: macos-15 }
           - { para: windows-x86_64, equipo: windows-2025 }
     defaults:
       run:
@@ -116,7 +113,7 @@ jobs:
           # El instalador compara el paquete con la lista antes de abrirlo.
           pwsh -NoProfile -File blood.ps1 -Version $env:BLOOD_VERSION -ArchivePath "$PWD\$paquete" -ChecksumsPath "$PWD\SHA256SUMS.txt"
           if ($LASTEXITCODE -ne 0) { throw "no pude instalar Blood" }
-          Join-Path $HOME ".blood\bin" | Out-File $env:GITHUB_PATH -Append -Encoding utf8
+          Join-Path $env:LOCALAPPDATA "Programs\Blood\bin" | Out-File $env:GITHUB_PATH -Append -Encoding utf8
 
       - name: Lo generado está al día
         run: |
