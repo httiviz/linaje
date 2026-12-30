@@ -18,11 +18,13 @@ function Bien($que, $ok) { if (-not $ok) { throw "MAL   $que" }; Write-Host "bie
 
 $clave = Get-Item "HKCU:\Environment"
 $antes = $clave.GetValue("Path", "", "DoNotExpandEnvironmentNames")
+# Si ya estaba, queda igual.
+$esperado = if (($antes -split ";") -contains $destino) { $antes } else { (@($antes.TrimEnd(";"), $destino) | Where-Object { $_ }) -join ";" }
 Invoke-Expression $instalador
 linaje --help | Out-Null
 Bien "instala y queda en el PATH" ($LASTEXITCODE -eq 0 -and (Get-Command linaje).Source -eq "$destino\linaje.exe")
 $ahora = (Get-Item "HKCU:\Environment").GetValue("Path", "", "DoNotExpandEnvironmentNames")
-Bien "no cambia lo que ya había en el PATH" ($ahora -eq ((@($antes.TrimEnd(";"), $destino) | Where-Object { $_ }) -join ";"))
+Bien "no cambia lo que ya había en el PATH" ($ahora -eq $esperado)
 
 # Otro programa con el mismo nombre, abierto: Windows no deja pisarlo.
 Copy-Item "$env:SystemRoot\System32\PING.EXE" "$destino\linaje.exe" -Force
