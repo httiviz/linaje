@@ -26,10 +26,18 @@ Windows 10 or 11, in PowerShell, no administrator needed:
 irm https://raw.githubusercontent.com/httiviz/linaje/main/instalar.ps1 | iex
 ```
 
-You can also download the file for your system from the releases page and put it anywhere: it is a single file and needs
-nothing else. On Linux it takes Ubuntu 24.04, Debian 13 or newer. On Mac, an Apple processor.
+You can also download the file for your system from the [releases page](https://github.com/httiviz/linaje/releases/latest)
+and put it anywhere: it is a single file and needs nothing else.
 
-The program is not signed, so Windows may ask before opening it the first time.
+| System | File | Needs |
+|---|---|---|
+| Windows 10 and 11 | `linaje-windows-x86_64.zip` | 64 bits |
+| Mac | `linaje-macos-arm64.tar.gz` | An Apple processor (M1 or newer) |
+| Linux | `linaje-linux-x86_64.tar.gz` or `linaje-linux-arm64.tar.gz` | Ubuntu 22.04, Debian 12 or newer |
+
+The program is not signed. If you download it with a browser, Windows may ask before opening it: choose "More info" and
+"Run anyway". Mac blocks it until you run `xattr -d com.apple.quarantine linaje` in its folder. With the commands above
+neither of them asks. `SHA256SUMS.txt`, next to the files, lets you check that the download is intact.
 
 ## Use it
 
@@ -119,6 +127,7 @@ blood pkg fetch
 blood load .
 blood build --opt 1 linaje.main -o linaje
 blood test
+python3 -m pip install pillow pyte    # on Windows, also pywinpty
 python3 pruebas/todas.py
 ```
 

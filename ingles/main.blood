@@ -94,7 +94,8 @@ pub fn entender(args: Vec<str>) -> Result<Pedidos, str> {
         else if a == "--si" || a == "--sí" || a == "--yes" { p.si = true }
         else if a == "--html" || a == "--en" || a == "--into" || a == "--principal" || a == "--main" {
             if i == args.len() { return .Err("Something is missing after ${a}.") }
-            let valor: str = args[i].clone()
+            // Las tres son rutas, o el nombre de una copia, que también puede llevar barras.
+            let valor: str = a_barras(args[i])
             i = i + 1
             if a == "--html" { p.html = .Some(valor) } else if a == "--en" || a == "--into" { p.en = .Some(valor) } else { p.principal = .Some(valor) }
         } else { return .Err("I don't know the option ${a}.") }
@@ -395,7 +396,7 @@ fn hacer_union(f: Familia, v: Vec<Veredicto>, p: Pedidos) -> u8
 {
     let pedido: str = p.en ?? ""
     if std.sys.Fs.exists(pedido)? { return problema("${pedido} already exists. Choose a new folder.") }
-    let madre: str = std.path.parent(std.path.normalize(pedido)) ?? ""
+    let madre: str = madre_de(std.path.normalize(pedido))
     if madre == "" { madre = "." }
     if !std.sys.Fs.exists(madre)? { return problema("The folder where you want to build ${pedido} does not exist.") }
     let arriba: str = a_barras(std.path.resolve(madre)?)

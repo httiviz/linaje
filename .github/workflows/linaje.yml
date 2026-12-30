@@ -26,6 +26,8 @@ env:
   BLOOD_LISTA_SHA256: "52d9e93dadad7a858957e3ec37fc831cbd6251f8b777c04eb5026dcd41285f61"
   # Que ande en cualquier procesador de 64 bits, no solo en uno igual al de GitHub.
   BLOOD_CPU: generic
+  # Sin esto, en Linux haría falta un sistema de 2023 o más nuevo.
+  BLOOD_NO_RELR: "1"
   LLVM_VERSION: "21.1.8"
   LLVM_ARCHIVO: "clang+llvm-21.1.8-x86_64-pc-windows-msvc.tar.xz"
   LLVM_SHA256: "749d22f565fcd5718dbed06512572d0e5353b502c03fe1f7f17ee8b8aca21a47"

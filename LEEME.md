@@ -26,10 +26,19 @@ Windows 10 u 11, en PowerShell y sin ser administrador:
 irm https://raw.githubusercontent.com/httiviz/linaje/main/instalar.ps1 | iex
 ```
 
-También podés bajar el archivo de tu sistema de la página de versiones y ponerlo donde quieras: es uno solo y no
-necesita nada más. En Linux hace falta Ubuntu 24.04, Debian 13 o algo más nuevo. En Mac, un procesador Apple.
+También podés bajar el archivo de tu sistema de la [página de descargas](https://github.com/httiviz/linaje/releases/latest)
+y ponerlo donde quieras: es uno solo y no necesita nada más.
 
-El programa no está firmado, así que Windows puede preguntar antes de abrirlo la primera vez.
+| Sistema | Archivo | Necesita |
+|---|---|---|
+| Windows 10 y 11 | `linaje-windows-x86_64.zip` | 64 bits |
+| Mac | `linaje-macos-arm64.tar.gz` | Un procesador Apple (M1 o más nuevo) |
+| Linux | `linaje-linux-x86_64.tar.gz` o `linaje-linux-arm64.tar.gz` | Ubuntu 22.04, Debian 12 o algo más nuevo |
+
+El programa no está firmado. Si lo bajás con el navegador, Windows puede preguntar antes de abrirlo: elegí "Más
+información" y "Ejecutar de todas formas". Mac lo bloquea hasta que corras `xattr -d com.apple.quarantine linaje` en su
+carpeta. Con las órdenes de arriba no preguntan. `SHA256SUMS.txt`, al lado de los archivos, sirve para comprobar que la
+descarga llegó entera.
 
 ## Usarlo
 
@@ -116,6 +125,7 @@ blood pkg fetch
 blood load .
 blood build --opt 1 linaje.main -o linaje
 blood test
+python3 -m pip install pillow pyte    # en Windows, también pywinpty
 python3 pruebas/todas.py
 ```
 

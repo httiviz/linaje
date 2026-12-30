@@ -152,6 +152,15 @@ try:
     hay = {os.path.relpath(os.path.join(b, f), raiz + "/punidas").replace("\\", "/"): os.path.getmtime(os.path.join(b, f)) for b, _, fs in os.walk(raiz + "/punidas") for f in fs}
     revisar("los de solo lectura llegan a la unión", r.returncode == 0 and sum(v == 1_700_000_000 for v in hay.values()) == 2, (r.stdout, r.stderr, hay))
 
+    # La carpeta nueva, el informe y la principal, con la ruta entera y escrita como la escribe cada sistema.
+    lejos = os.path.join(raiz, "junta de los dos")
+    r = subprocess.run([LINAJE, "unir", os.path.join(raiz, "p1"), os.path.join(raiz, "p2"), "--en", lejos, "--principal", os.path.join(raiz, "p1")], capture_output=True, text=True, encoding="utf8")
+    revisar("unir en una ruta completa", r.returncode == 0 and os.path.exists(lejos + "/0.txt"), (r.stdout, r.stderr))
+    r = subprocess.run([LINAJE, "p1", "p2", "--html", os.path.join(raiz, "informe.html")], cwd=raiz, capture_output=True, text=True, encoding="utf8")
+    revisar("informe en una ruta completa", r.returncode == 0 and os.path.getsize(raiz + "/informe.html") > 50_000, (r.stdout, r.stderr))
+    r = subprocess.run([LINAJE, "unir", "p1", "p2", "--en", os.path.join(raiz, "no", "existe")], cwd=raiz, capture_output=True, text=True, encoding="utf8")
+    revisar("unir donde no se puede lo dice", r.returncode == 2 and "No existe la carpeta" in r.stderr, (r.stdout, r.stderr))
+
     # Archivos armados para ocupar toda la memoria al abrirlos: de pocos KB, gigantes por dentro.
     relleno = b"<w:p><w:r><w:t>" + b"a" * (1 << 20) + b"</w:t></w:r></w:p>"
     for n in ("bomba.docx", "bomba2.docx"):

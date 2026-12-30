@@ -86,7 +86,7 @@ fn llevar(desde: str, hasta: str, a: Archivo) needs { std.sys.Fs } fails { std.s
         std.sys.Fs.symlink(std.sys.Fs.read_link(desde)?, hasta)?
         return
     }
-    // En Windows el único permiso que se copia es el de solo lectura, que git le pone a todo lo suyo y que no deja cambiar la fecha.
+    // En Windows el único permiso que se copia es el de solo lectura, que no dejaría ponerle la fecha a la copia.
     let permisos: std.sys.CopyMode = if std.os.target() is .Windows { .Default } else { .Preserve }
     let _ = std.sys.Fs.copy_file_with(desde, hasta, std.sys.CopyOptions { overwrite: .FailIfExists, mode: permisos })?
     let t = std.time.Timestamp { ns: a.fecha * 1000000000 }
