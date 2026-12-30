@@ -1,0 +1,132 @@
+// Generado por herramientas/generar.py a partir de ../sueltos.blood. No editar acá.
+namespace linaje_en
+
+/// Arma una familia con archivos sueltos: cada uno se trata como una copia con un solo archivo.
+pub fn familia_de_sueltos(rutas: Vec<str>, nombres: Vec<str>) -> Familia
+    needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError }
+{
+    let copias: Vec<Copia> = []
+    for i in 0..rutas.len() {
+        let s = std.sys.Fs.stat(rutas[i])?
+        let l = identidad(rutas[i], s.len)?
+        let nombre: str = std.path.file_name(rutas[i]) ?? rutas[i].clone()
+        let archivos: Vec<Archivo> = []
+        let ilegibles: Vec<str> = []
+        if l.id is .Some(id) {
+            archivos.push(Archivo { ruta: nombre.clone(), peso: s.len, fecha: segundos(s.modified), id })
+        } else { ilegibles.push(nombre.clone()) }
+        copias.push(Copia {
+            nombre: nombres[i].clone(), base: std.path.parent(rutas[i]) ?? ".", archivos, salteadas: [], ilegibles,
+            fechas_sirven: true, sello: 0, gits: [], parte_de: proyecto_de(rutas[i]),
+            historia: Historia.vacia(),
+        })
+    }
+    let donde = ubicar(copias)
+    let huellas = mirar_distintos(copias, donde)
+    // Una nota .txt al lado de un Word: se miden los dos igual.
+    let hay_documentos: bool = false
+    for h in huellas.values_view() { if h is .Documento { .. } { hay_documentos = true } }
+    if hay_documentos {
+        for i in 0..copias.len() {
+            if copias[i].archivos.len() == 0 { continue }
+            let id: git.Oid = copias[i].archivos[0].id
+            if huellas.get_cloned(id) is .Some(.Texto { .. }) {
+                huellas.insert(id, como_documento(std.sys.Fs.read(rutas[i])?.view_of()))
+            }
+        }
+    }
+    fechar_exportados(mut copias, mut huellas)
+    let nacidos = fechar(copias)
+    let pares: Vec<Par> = []
+    for a in 0..copias.len() { for b in a + 1..copias.len() { pares.push(comparar_sueltos(copias, a, b, huellas, nacidos)) } }
+    Familia { copias, pares, huellas, donde, nacidos, sueltos: true }
+}
+
+/// Arma una familia con archivos que ya se leyeron enteros y son idénticos: no hace falta volver a leerlos.
+pub fn familia_de_iguales(rutas: Vec<str>, nombres: Vec<str>, id: git.Oid) -> Familia needs { std.sys.Fs } fails { std.sys.IoError } {
+    let copias: Vec<Copia> = []
+    for i in 0..rutas.len() {
+        let s = std.sys.Fs.stat(rutas[i])?
+        copias.push(Copia {
+            nombre: nombres[i].clone(), base: std.path.parent(rutas[i]) ?? ".",
+            archivos: [Archivo { ruta: std.path.file_name(rutas[i]) ?? rutas[i].clone(), peso: s.len, fecha: segundos(s.modified), id }],
+            salteadas: [], ilegibles: [], fechas_sirven: true, sello: 0, gits: [], parte_de: proyecto_de(rutas[i]), historia: Historia.vacia(),
+        })
+    }
+    let donde = ubicar(copias)
+    let nacidos = fechar(copias)
+    let pares: Vec<Par> = []
+    for a in 0..copias.len() { for b in a + 1..copias.len() { pares.push(comparar_sueltos(copias, a, b, Map.new(), nacidos)) } }
+    Familia { copias, pares, huellas: Map.new(), donde, nacidos, sueltos: true }
+}
+
+/// Un PDF que dice lo mismo que un Word de la familia se escribió cuando se escribió ese Word: toma su fecha.
+fn fechar_exportados(mut copias: Vec<Copia>, mut huellas: Map<git.Oid, Huella>) {
+    for i in 0..copias.len() {
+        if copias[i].archivos.len() == 0 { continue }
+        let id: git.Oid = copias[i].archivos[0].id
+        let .Some(.Documento { texto, exportado: true, .. }) = huellas.get_cloned(id) else { continue }
+        let origen: Option<(i64, Ficha)> = .None
+        for j in 0..copias.len() {
+            if copias[j].archivos.len() == 0 { continue }
+            let .Some(h) = huellas.get_cloned(copias[j].archivos[0].id) else { continue }
+            let .Documento { ficha, exportado: false, .. } = h else { continue }
+            if !dicen_lo_mismo(huellas.get_cloned(id) ?? .Otra, h) { continue }
+            let fecha: i64 = copias[j].archivos[0].fecha
+            if origen is .Some(o) && o.0 <= fecha { continue }
+            origen = .Some((fecha, ficha))
+        }
+        let .Some((fecha, ficha)) = origen else { continue }
+        copias[i].archivos[0].fecha = std.num.min(fecha, copias[i].archivos[0].fecha)
+        huellas.insert(id, .Documento { texto, ficha, exportado: true })
+    }
+}
+
+fn comparar_sueltos(
+    copias: Vec<Copia>, ia: u64, ib: u64, huellas: Map<git.Oid, Huella>, nacidos: Map<git.Oid, Nacido>,
+) -> Par {
+    let p = Par {
+        a: ia, b: ib, iguales: 0, movidos: 0, cambios: [], solo_a: [], solo_b: [], orden: .NoSe, seguro: false,
+        desde: .None, hasta: .None, distancia: 0,
+    }
+    if copias[ia].archivos.len() == 0 || copias[ib].archivos.len() == 0 { return p }
+    let a = copias[ia].archivos[0]
+    let b = copias[ib].archivos[0]
+    if a.id == b.id {
+        p.iguales = 1
+        p.orden = .Iguales
+        p.seguro = true
+        return p
+    }
+    let ha: Huella = huellas.get_cloned(a.id) ?? .Otra
+    let hb: Huella = huellas.get_cloned(b.id) ?? .Otra
+    let cerca = parecido(ha, hb)
+    p.distancia = cerca.0
+    if !cerca.1 {
+        p.orden = .Ajenas
+        return p
+    }
+    let (nueva, prueba) = decidir(copias[ia], copias[ib], 0, 0, Map.new(), huellas, nacidos)
+    p.cambios.push(Cambio { a: 0, b: 0, nueva, prueba })
+    p.seguro = prueba == .Ficha
+    p.orden = match nueva { .A => .ViejaB, .B => .ViejaA, .NoSe => .NoSe }
+    p
+}
+
+/// Cuánto difieren dos contenidos y si parecen parientes.
+pub fn parecido(ha: Huella, hb: Huella) -> (u64, bool) {
+    if ha is .Foto { foto: x } && hb is .Foto { foto: y } {
+        let px: u64 = x.ancho.to_u64() * x.alto.to_u64()
+        let py: u64 = y.ancho.to_u64() * y.alto.to_u64()
+        return ((std.num.max(px, py) - std.num.min(px, py)) / 1000 + 1, misma_foto(x, y))
+    }
+    if ausentes(ha, hb) is .Some(fx) && ausentes(hb, ha) is .Some(fy) {
+        // Parientes si alguna de las dos dice al menos un tercio de la otra.
+        let x: u64 = cuantos_dice(ha)
+        let y: u64 = cuantos_dice(hb)
+        let pariente: bool = (x > fx && (x - fx) * 3 >= x) || (y > fy && (y - fy) * 3 >= y)
+        return (fx + fy, pariente)
+    }
+    // Sin poder mirar adentro, solo cabe decir que son distintos.
+    (1, ha is .Otra && hb is .Otra)
+}

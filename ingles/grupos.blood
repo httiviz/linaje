@@ -1,0 +1,112 @@
+// Generado por herramientas/generar.py a partir de ../grupos.blood. No editar acá.
+namespace linaje_en
+
+/// Una copia ya juzgada, lista para mostrar.
+pub struct Ficha_de_copia {
+    pub nombre: str,
+    pub ruta: str,
+    pub peso: u64,
+    /// "copiada el 3 de mayo de 2026" o "último cambio ...".
+    pub cuando: str,
+    pub luz: Luz,
+    pub nivel: Nivel,
+    pub titulo: str,
+    pub motivos: Vec<str>,
+    /// Está en verde y no hace falta conservarla: se puede ofrecer para la papelera.
+    pub sobra: bool,
+}
+
+/// Un grupo de copias ya juzgado.
+pub struct Caso {
+    pub clase: Clase,
+    pub copias: Vec<Ficha_de_copia>,
+    pub consejo: Vec<str>,
+    /// Lo que se libera sin perder nada, y lo que se libera perdiendo versiones viejas.
+    pub libera: u64,
+    pub libera_todo: u64,
+    /// Cuántas había si eran demasiadas para compararlas todas.
+    pub eran: u64,
+    /// Para el informe web y `--json`.
+    pub datos: Option<Datos>,
+}
+
+/// Lee un grupo para juzgarlo.
+pub fn familia_de_grupo(g: Grupo) -> Familia needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    let nombres: Vec<str> = nombres_unicos(g.rutas)
+    if g.clase == .Carpetas { return armar_familia(leer_copias(nombres, g.rutas, false)) }
+    if g.igual is .Some(id) { return familia_de_iguales(g.rutas, nombres, id)? }
+    familia_de_sueltos(g.rutas, nombres)?
+}
+
+fn Ficha_de_copia.lugar(x: Ficha_de_copia) -> u64 { if x.sobra { 2 } else if x.luz == .Amarilla { 1 } else { 0 } }
+
+/// ¿Hace falta decir por qué? Entre dos iguales, "queda" y "sobra" ya lo dicen todo, y de una que queda solo importa si es por algo.
+pub fn Ficha_de_copia.explicar(x: Ficha_de_copia, cuantas: u64) -> bool {
+    if x.sobra { x.nivel != .Libre || cuantas > 2 } else { x.luz != .Verde }
+}
+
+/// Qué hacer con esta copia, en una o dos palabras.
+pub fn Ficha_de_copia.papel(x: Ficha_de_copia) -> str {
+    if x.sobra { "Extra" } else { match x.luz { .Verde => "Keep", .Amarilla => "Check", .Roja => "Keep" } }
+}
+
+pub fn fichas_de(f: Familia, v: Vec<Veredicto>) -> Vec<Ficha_de_copia> needs { std.sys.Clock } {
+    let plan: Plan = planear(f, v)
+    let r: Vec<Ficha_de_copia> = []
+    for x in 0..f.copias.len() {
+        let c = f.copias[x]
+        let luz: Luz = luz_de(f, x, v[x])
+        r.push(Ficha_de_copia {
+            nombre: c.nombre.clone(), ruta: f.ruta_de(x), peso: c.peso(), cuando: cuando_de(c), luz, nivel: v[x].nivel,
+            titulo: titulo_de(f, x, v[x], plan, bastan_sin(f, v, plan, x)), motivos: motivos(f, x, v[x]),
+            sobra: luz == .Verde && !plan.ultimo.contains(x),
+        })
+    }
+    r
+}
+
+/// La ruta completa de una copia, sea carpeta o archivo suelto.
+pub fn Familia.ruta_de(f: Familia, x: u64) -> str {
+    let c = f.copias[x]
+    if f.sueltos && c.archivos.len() > 0 { pegar(c.base, c.archivos[0].ruta) }
+    else if f.sueltos && c.ilegibles.len() > 0 { pegar(c.base, c.ilegibles[0]) }
+    else { c.base.clone() }
+}
+
+fn cuando_de(c: Copia) -> str needs { std.sys.Clock } {
+    if c.vida_o_sello() is .Some(t) { "${if c.congelada() { "copied" } else { "last changed" }} ${dia(t)}" } else { "no dates" }
+}
+
+fn juzgar_grupo(g: Grupo, con_datos: bool) -> Caso needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError } {
+    let eran: u64 = g.rutas.len()
+    let f: Familia = familia_de_grupo(Grupo { rutas: hasta_el_tope(g.rutas), clase: g.clase, igual: g.igual })?
+    let v: Vec<Veredicto> = juzgar(f)
+    let copias: Vec<Ficha_de_copia> = fichas_de(f, v)
+    let libera: u64 = 0
+    let libera_todo: u64 = 0
+    for c in copias {
+        if !c.sobra { continue }
+        libera_todo = libera_todo + c.peso
+        if c.nivel == .Libre { libera = libera + c.peso }
+    }
+    // Primero las que hay que conservar.
+    copias.sort_by { a, b => a.lugar().cmp(b.lugar()) }
+    Caso {
+        clase: g.clase, copias, consejo: contar_plan(f, v, planear(f, v)), libera, libera_todo, eran, datos: if con_datos { .Some(juntar_datos(f, v)) } else { .None },
+    }
+}
+
+/// Juzga todos los grupos, del que más espacio libera al que menos. Un grupo que justo cambió o desapareció se saltea.
+pub fn juzgar_grupos(grupos: Vec<Grupo>, con_datos: bool) -> Vec<Caso>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks, linaje_en.Avance }
+{
+    let r: Vec<Caso> = []
+    for k in 0..grupos.len() {
+        if linaje_en.Avance.cortado() { return [] }
+        linaje_en.Avance.decir("Comparing groups", k + 1, grupos.len())
+        let c: Caso = juzgar_grupo(grupos[k], con_datos) catch { std.sys.IoError { .. } => { continue } }
+        r.push(move c)
+    }
+    r.sort_by { a, b => if a.libera_todo != b.libera_todo { b.libera_todo.cmp(a.libera_todo) } else { a.copias[0].ruta.cmp(b.copias[0].ruta) } }
+    r
+}

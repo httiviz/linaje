@@ -1,0 +1,520 @@
+namespace linaje
+
+const USO: str = "Linaje: una prueba de ADN para tus archivos.
+
+  linaje                         abre la pantalla: elegís con las flechas qué hacer
+
+Buscar lo que está repetido (solo mira)
+  linaje todo [LUGAR]            todo junto; sin LUGAR, tu carpeta personal
+  linaje documentos [LUGAR]      Word, Excel, PDF, texto, aunque cambie el nombre
+  linaje fotos [LUGAR]           también la misma foto en otro tamaño
+  linaje videos [LUGAR]          videos y música
+  linaje carpetas [LUGAR]        carpetas copiadas enteras
+  linaje otros [LUGAR]           instaladores, comprimidos y demás
+  LUGAR es una carpeta, o descargas, documentos, escritorio, imagenes, videos, musica
+
+Comparar
+  linaje COPIA COPIA...          cuál salió de cuál y qué se pierde al borrar cada una
+  linaje unir CARPETA... --en NUEVA   junta en una carpeta nueva lo que está repartido
+
+Cambiar algo (siempre pregunta antes)
+  linaje limpiar [TIPO] [LUGAR]  va copia por copia y manda a la papelera las que digas
+  linaje limpiar COPIA COPIA...  lo mismo con copias que ya conocés
+  linaje ordenar [LUGAR]         los archivos sueltos, a carpetas por tipo; sin LUGAR, Descargas
+  linaje deshacer                devuelve a su lugar lo último que se limpió u ordenó
+
+Opciones
+  --html INFORME.html   guarda el informe para verlo en el navegador
+  --json                los mismos datos, para usarlos desde otro programa
+  --todo                muestra todo, sin resumir
+  --si                  ordenar o deshacer sin preguntar
+  --principal NOMBRE    al unir, cuál manda (si no, la editada más recientemente)
+  --mezclar             al unir, pone lo de las otras copias en su lugar y no aparte
+  --idioma en           en inglés, y queda así; con es vuelve al español
+"
+
+@derive(Copy, Eq, Show)
+pub enum Accion { Pantalla, Comparar, Buscar, Unir, Limpiar, Ordenar, Deshacer }
+
+pub struct Pedidos {
+    pub accion: Accion,
+    pub clase: Clase,
+    pub rutas: Vec<str>,
+    html: Option<str>,
+    en: Option<str>,
+    principal: Option<str>,
+    json: bool,
+    todo: bool,
+    mezclar: bool,
+    si: bool,
+}
+
+/// Entiende lo que se escribió en la terminal, o explica qué está mal.
+pub fn entender(args: Vec<str>) -> Result<Pedidos, str> {
+    let p = Pedidos {
+        accion: .Pantalla, clase: .Todo, rutas: [], html: .None, en: .None, principal: .None, json: false, todo: false, mezclar: false, si: false,
+    }
+    let i: u64 = 0
+    let literal: bool = false
+    // Todavía puede venir una orden, y después de `limpiar`, un tipo.
+    let orden: bool = true
+    let tipo: bool = true
+    while i < args.len() {
+        let a: str = args[i].clone()
+        i = i + 1
+        if literal || !a.starts_with("-") || a == "-" {
+            if orden && !literal {
+                orden = false
+                let conocida: Option<Accion> = match a {
+                    "buscar" | "search" | "find" => .Some(.Buscar), "unir" | "merge" => .Some(.Unir), "limpiar" | "clean" => .Some(.Limpiar),
+                    "ordenar" | "tidy" => .Some(.Ordenar), "deshacer" | "undo" => .Some(.Deshacer), _ => .None,
+                }
+                if conocida is .Some(x) {
+                    p.accion = x
+                    tipo = x == .Buscar || x == .Limpiar
+                    continue
+                }
+            }
+            if tipo && !literal {
+                tipo = false
+                if clase_de_palabra(a) is .Some(c) {
+                    p.clase = c
+                    if p.accion == .Pantalla { p.accion = .Buscar }
+                    continue
+                }
+            }
+            p.rutas.push(a)
+            continue
+        }
+        if a == "--" { literal = true }
+        else if a == "--todo" || a == "--all" { p.todo = true }
+        else if a == "--json" { p.json = true }
+        else if a == "--mezclar" || a == "--mix" { p.mezclar = true }
+        else if a == "--si" || a == "--sí" || a == "--yes" { p.si = true }
+        else if a == "--html" || a == "--en" || a == "--into" || a == "--principal" || a == "--main" {
+            if i == args.len() { return .Err("Falta decir qué va después de $a.") }
+            let valor: str = args[i].clone()
+            i = i + 1
+            if a == "--html" { p.html = .Some(valor) } else if a == "--en" || a == "--into" { p.en = .Some(valor) } else { p.principal = .Some(valor) }
+        } else { return .Err("No conozco la opción $a.") }
+    }
+    let n: u64 = p.rutas.len()
+    if p.accion == .Pantalla && n > 0 { p.accion = if n == 1 { .Buscar } else { .Comparar } }
+    if p.accion == .Pantalla && args.len() > 0 { return .Err("Falta decir qué hacer.") }
+    if p.accion == .Buscar && n > 1 { return .Err("Puedo buscar en una carpeta por vez.") }
+    if p.accion == .Ordenar && n > 1 { return .Err("Puedo ordenar una carpeta por vez.") }
+    if p.accion == .Deshacer && n > 0 { return .Err("Deshacer va solo: devuelve lo último que se hizo.") }
+    if p.accion == .Unir && n < 2 { return .Err("Necesito al menos dos copias para unir.") }
+    if n > MAX_COPIAS { return .Err("Puedo comparar hasta $MAX_COPIAS a la vez.") }
+    let mira: bool = p.accion == .Buscar || p.accion == .Comparar
+    if !mira && (p.json || p.html is .Some(_)) { return .Err("--html y --json son para comparar o buscar copias.") }
+    if p.accion == .Unir && p.en is .None { return .Err("Decime con --en dónde armar la carpeta nueva.") }
+    if p.accion != .Unir && (p.en is .Some(_) || p.principal is .Some(_) || p.mezclar) {
+        return .Err("--en, --principal y --mezclar son para unir.")
+    }
+    if p.si && p.accion != .Ordenar && p.accion != .Deshacer { return .Err("--si es para ordenar o deshacer. Limpiar siempre pregunta.") }
+    .Ok(move p)
+}
+
+/// El nombre de cada una: el más corto que la distinga de las otras. `a/web` y `b/web` si las dos se llaman `web`.
+pub fn nombres_unicos(rutas: Vec<str>) -> Vec<str> {
+    let partes: Vec<Vec<str>> = [r.split("/") for r in rutas]
+    let r: Vec<str> = []
+    for i in 0..rutas.len() {
+        let k: u64 = 1
+        while k < partes[i].len() {
+            let repetida: bool = false
+            for j in 0..rutas.len() { if j != i && cola(partes[j], k) == cola(partes[i], k) { repetida = true } }
+            if !repetida { break }
+            k = k + 1
+        }
+        r.push(limpio(if k >= partes[i].len() { rutas[i].clone() } else { cola(partes[i], k) }))
+    }
+    r
+}
+
+fn cola(partes: Vec<str>, k: u64) -> str {
+    let n: u64 = partes.len()
+    std.text.join(partes.slice(n - std.num.min(n, k), n), "/")
+}
+
+/// Hay colores si es una terminal de verdad y nadie pidió lo contrario.
+fn pintor() -> Pintor needs { std.sys.Env, std.sys.Stdio } {
+    Pintor { si: std.sys.Stdio.is_tty(1) && (std.sys.Env.var("NO_COLOR") ?? "") == "" && std.sys.Env.var("TERM") != .Some("dumb") }
+}
+
+fn problema(s: str) -> u8 needs { std.sys.Stdio } {
+    avisar("")
+    std.sys.Stdio.eprintln(s)
+    2
+}
+
+/// Una ruta completa. Entiende también "descargas" y las demás carpetas de siempre, si no hay nada con ese nombre acá.
+fn ubicar_ruta(r: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if !(std.sys.Fs.exists(r) ?? false) { if lugar_de_palabra(r) is .Some(x) { return .Some(x) } }
+    let completa: str = std.path.resolve(r) catch { std.sys.IoError { .. } => { return .None } }
+    .Some(a_barras(completa))
+}
+
+/// Lo que devuelve `correr` cuando no se pidió nada: abrir la pantalla es cosa de `main`.
+pub const ABRIR_PANTALLA: u8 = 101
+
+/// Hace lo pedido. 0 = todo bien, 1 = no quedó completo, 2 = no se pudo.
+pub fn correr(args: Vec<str>) -> u8
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, linaje.Avance, sistema.Nativo } fails { std.sys.IoError }
+{
+    if args.contains("--ayuda") || args.contains("--help") || args.contains("-h") || (args.len() == 1 && (args[0] == "ayuda" || args[0] == "help")) {
+        std.sys.Stdio.write_out(USO)?
+        return 0
+    }
+    let p: Pedidos = match entender(args) {
+        .Ok(x) => x.clone(),
+        .Err(e) => { return problema("$e\nPara ver cómo se usa: linaje --ayuda") },
+    }
+    if p.accion == .Pantalla {
+        // Sin una terminal de verdad no hay pantalla que abrir.
+        if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) {
+            std.sys.Stdio.write_out(USO)?
+            return 2
+        }
+        return ABRIR_PANTALLA
+    }
+    // Sin decir dónde: ordenar es para Descargas, y lo demás para toda la carpeta personal.
+    if p.rutas.len() == 0 && p.accion != .Deshacer { p.rutas.push(if p.accion == .Ordenar { "descargas" } else { "casa" }) }
+    // Cada ruta, completa y sin repetir.
+    let rutas: Vec<str> = []
+    let carpetas: u64 = 0
+    for r in p.rutas {
+        let .Some(completa) = ubicar_ruta(r) else { return problema("No encuentro $r.") }
+        let s = std.sys.Fs.stat(completa) catch { std.sys.IoError { .. } => { return problema("No encuentro $r.") } }
+        if s.kind == .Dir { carpetas = carpetas + 1 } else if s.kind != .File { return problema("$r no es una carpeta ni un archivo que pueda leer.") }
+        if rutas.contains(completa) { return problema("$r está dos veces: es la misma carpeta.") }
+        rutas.push(completa)
+    }
+    if p.html is .Some(h) {
+        if !puedo_escribir_informe(h) { return problema("$h ya existe y no es un informe de Linaje: no lo piso.") }
+    }
+    if (p.accion == .Buscar || p.accion == .Ordenar) && carpetas == 0 { return problema("${p.rutas[0]} no es una carpeta.") }
+    if rutas.len() > 1 && carpetas != 0 && carpetas != rutas.len() { return problema("Mezclaste carpetas con archivos: comparalos por separado.") }
+    if carpetas == 0 && p.accion == .Unir { return problema("Unir es para carpetas.") }
+    match p.accion {
+        .Buscar => { return mostrar_busqueda(rutas[0], p.clase, p)? },
+        .Limpiar => { return limpiar(rutas, carpetas, p.clase)? },
+        .Ordenar => { return ordenar(rutas[0], p.si)? },
+        .Deshacer => { return deshacer_lo_ultimo(p.si)? },
+        .Unir | .Comparar | .Pantalla => (),
+    }
+    let nombres: Vec<str> = nombres_unicos(rutas)
+    let f: Familia = if carpetas == 0 { familia_de_sueltos(rutas, nombres)? } else {
+        avisar("Leyendo ${enumerar(nombres)}...")
+        // Para unir hay que leer todo: después se comprueba que cada archivo llegó igual.
+        let copias: Vec<Copia> = leer_copias(nombres, rutas, p.accion == .Unir)
+        avisar("Comparando...")
+        armar_familia(move copias)
+    }
+    let v: Vec<Veredicto> = juzgar(f)
+    avisar("")
+    if p.accion == .Unir { return hacer_union(f, v, p)? }
+    if p.json {
+        std.sys.Stdio.write_out(std.json.encode(juntar_datos(f, v)))?
+        std.sys.Stdio.write_out("\n")?
+        return 0
+    }
+    std.sys.Stdio.write_out(informe(f, v, p.todo, pintor()))?
+    if p.html is .Some(h) {
+        std.sys.Fs.write(h, std.bytes.of_str(pagina(juntar_datos(f, v))))?
+        std.sys.Stdio.write_out("\nInforme guardado en $h\n")?
+    }
+    0
+}
+
+/// Hace una pregunta y devuelve la primera letra de la respuesta, en minúscula. "" si no contestó nadie.
+fn preguntar(texto: str) -> str needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(texto)?
+    let b = std.bytes.Bytes.with_capacity(64)
+    // De a un byte, para no llevarse las respuestas que siguen.
+    while std.sys.Stdio.read_in_max(mut b, 1)? > 0 { if b.view_of()[b.len() - 1] == 10 { break } }
+    let r: str = sin_acentos(str.from_utf8_lossy(b.view_of()).trim())
+    for c in r.chars() {
+        let s: str = ""
+        s.push_char(c)
+        return s
+    }
+    ""
+}
+
+/// La palabra con la que se pide en la terminal.
+fn Clase.clave(c: Clase) -> str {
+    match c {
+        .Todo => "todo", .Carpetas => "carpetas", .Documentos => "documentos", .Fotos => "fotos", .Medios => "videos", .Otros => "otros",
+    }
+}
+
+fn es_si(r: str) -> bool { r == "s" || r == "y" }
+
+/// Va copia por copia. Solo ofrece las que están en verde, y las vuelve a comprobar justo antes de moverlas.
+fn limpiar(rutas: Vec<str>, carpetas: u64, que: Clase) -> u8
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, linaje.Avance, sistema.Nativo } fails { std.sys.IoError }
+{
+    if !std.sys.Stdio.is_tty(0) { return problema("Limpiar pregunta copia por copia: usalo desde una terminal.") }
+    let pinta: Pintor = pintor()
+    let casa: str = casa()
+    let grupos: Vec<Grupo> = if rutas.len() > 1 {
+        [Grupo { rutas: rutas.clone(), clase: if carpetas > 0 { .Carpetas } else { clase_de_archivo(rutas[0]) } }]
+    } else { buscar_copias(rutas[0], que).grupos }
+    let casos: Vec<Caso> = juzgar_grupos(grupos, false)
+    avisar("")
+    let hay: u64 = 0
+    for c in casos { for x in c.copias { if x.sobra { hay = hay + 1 } } }
+    if hay == 0 {
+        std.sys.Stdio.write_out("No hay ninguna copia que se pueda sacar sin mirarla antes.\n")?
+        return 0
+    }
+    std.sys.Stdio.write_out("Hay ${cuantos(hay, "copia que sobra", "copias que sobran")}. Las que digas van a la papelera; nada se borra para siempre.\n")?
+    let tanda: i64 = std.sys.Clock.wall().ns / 1000000
+    let sacadas: u64 = 0
+    let liberado: u64 = 0
+    let vistas: u64 = 0
+    let seguir: bool = true
+    for c in casos {
+        if !seguir { break }
+        let rutas_del_grupo: Vec<str> = [x.ruta.clone() for x in c.copias]
+        let algo: bool = false
+        for x in c.copias { if x.sobra { algo = true } }
+        if !algo { continue }
+        let s: str = "\n"
+        for x in c.copias { if !x.sobra { s.push("  ${pinta.fuerte("Queda")}  ${corta(x.ruta, casa)} ${pinta.gris("(${tamano(x.peso)}, ${x.cuando})")}\n") } }
+        std.sys.Stdio.write_out(s)?
+        for x in c.copias {
+            if !x.sobra { continue }
+            vistas = vistas + 1
+            std.sys.Stdio.write_out("  ${pinta.veredicto(x.luz, "Sobra")}  ${corta(x.ruta, casa)} ${pinta.gris("(${tamano(x.peso)}, ${x.cuando})")}\n         ${x.titulo}.\n")?
+            for m in x.motivos { std.sys.Stdio.write_out("         ${con_mayuscula(m)}.\n")? }
+            let r: str = preguntar("  [$vistas de $hay] ¿A la papelera? s = sí, n = no, g = dejar este grupo, q = terminar: ")?
+            if r == "g" { break }
+            if r == "q" || r == "" {
+                seguir = false
+                break
+            }
+            if !es_si(r) { continue }
+            match limpiar_una(rutas_del_grupo, c.clase, x.ruta, tanda) {
+                .Ok(_) => {
+                    sacadas = sacadas + 1
+                    liberado = liberado + x.peso
+                },
+                .Err(e) => { std.sys.Stdio.write_out("         No la moví: $e.\n")? },
+            }
+        }
+    }
+    std.sys.Stdio.write_out(if sacadas == 0 { "\nNo moví nada.\n" } else {
+        "\n${cuantos(sacadas, "copia fue", "copias fueron")} a la papelera (${tamano(liberado)}). El espacio se recupera al vaciarla.\n${if papelera_se_deshace() { "Si te arrepentís: linaje deshacer" } else { "Si te arrepentís, se recupera desde la papelera." }}\n"
+    })?
+    0
+}
+
+fn ordenar(base: str, sin_preguntar: bool) -> u8
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError }
+{
+    let p: Propuesta = match proponer(base) {
+        .Ok(x) => x.clone(),
+        .Err(e) => { return problema(e) },
+    }
+    std.sys.Stdio.write_out(contar_propuesta(p, pintor(), casa()))?
+    if p.cuantos() == 0 { return 0 }
+    if !sin_preguntar {
+        if !std.sys.Stdio.is_tty(0) { return problema("\nNo moví nada: contestá desde una terminal o agregá --si.") }
+        if !es_si(preguntar("\n¿Los ordeno? s = sí, n = no: ")?) {
+            std.sys.Stdio.write_out("No moví nada.\n")?
+            return 0
+        }
+    }
+    let o: Ordenado = acomodar(p, std.sys.Clock.wall().ns / 1000000)
+    std.sys.Stdio.write_out("\nListo: ${cuantos(o.movidos, "archivo ordenado", "archivos ordenados")}. Si te arrepentís: linaje deshacer\n")?
+    for a in o.avisos { std.sys.Stdio.write_out("  $a\n")? }
+    if o.avisos.len() == 0 { 0 } else { 1 }
+}
+
+/// Qué se va a deshacer, en una frase.
+pub fn contar_tanda(t: Vec<Movimiento>) -> str needs { std.sys.Clock } {
+    let papelera: u64 = 0
+    let orden: u64 = 0
+    for m in t { if m.que == "papelera" { papelera = papelera + 1 } else if m.que == "orden" { orden = orden + 1 } }
+    let cuando: str = if t.len() > 0 { dia(t[0].tanda / 1000) } else { "" }
+    if orden > 0 { "El $cuando ${if orden == 1 { "se ordenó" } else { "se ordenaron" }} ${cuantos(orden, "archivo", "archivos")}." }
+    else { "El $cuando ${if papelera == 1 { "fue" } else { "fueron" }} a la papelera ${cuantos(papelera, "copia", "copias")}." }
+}
+
+fn deshacer_lo_ultimo(sin_preguntar: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let t: Vec<Movimiento> = tanda_para_deshacer()
+    if t.len() == 0 {
+        std.sys.Stdio.write_out("No hay nada para deshacer.\n")?
+        return 0
+    }
+    std.sys.Stdio.write_out("${contar_tanda(t)}\n")?
+    let casa: str = casa()
+    let mostrados: u64 = 0
+    for m in t { if m.de != "" {
+        if mostrados < 8 { std.sys.Stdio.write_out("  ${limpio(corta(m.de, casa))}\n")? }
+        mostrados = mostrados + 1
+    } }
+    if mostrados > 8 { std.sys.Stdio.write_out("  y ${miles(mostrados - 8)} más\n")? }
+    if !sin_preguntar {
+        if !std.sys.Stdio.is_tty(0) { return problema("No moví nada: contestá desde una terminal o agregá --si.") }
+        if !es_si(preguntar("¿Los devuelvo a su lugar? s = sí, n = no: ")?) {
+            std.sys.Stdio.write_out("No moví nada.\n")?
+            return 0
+        }
+    }
+    let d: Deshecho = deshacer(t)
+    std.sys.Stdio.write_out("Listo: ${cuantos(d.vueltos, "cosa volvió", "cosas volvieron")} a su lugar.\n")?
+    for a in d.avisos { std.sys.Stdio.write_out("  ${limpio(a)}\n")? }
+    if d.avisos.len() == 0 { 0 } else { 1 }
+}
+
+/// Solo se escribe encima de un informe anterior, nunca de otra cosa.
+fn puedo_escribir_informe(h: str) -> bool needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(h) ?? false) { return true }
+    let d: Vec<u8> = std.sys.Fs.read(h) ?? []
+    str.from_utf8_lossy(d.view_of()).contains("<meta name=\"generator\" content=\"linaje\">")
+}
+
+fn hacer_union(f: Familia, v: Vec<Veredicto>, p: Pedidos) -> u8
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError }
+{
+    let pedido: str = p.en ?? ""
+    if std.sys.Fs.exists(pedido)? { return problema("$pedido ya existe. Elegí una carpeta nueva.") }
+    let madre: str = std.path.parent(std.path.normalize(pedido)) ?? ""
+    if madre == "" { madre = "." }
+    if !std.sys.Fs.exists(madre)? { return problema("No existe la carpeta donde querés armar $pedido.") }
+    let arriba: str = a_barras(std.path.resolve(madre)?)
+    let destino: str = pegar(if arriba == "/" { "" } else { arriba }, std.path.file_name(std.path.normalize(pedido)) ?? "")
+    if arriba == "/" { destino = "/$destino" }
+    for c in f.copias {
+        if adentro(destino, c.base) { return problema("La carpeta nueva no puede estar adentro de ${c.nombre}.") }
+    }
+    let principal: u64 = mas_nueva(f)
+    if p.principal is .Some(n) {
+        let cual: Option<u64> = .None
+        for i in 0..f.copias.len() { if f.copias[i].nombre == n || f.copias[i].base == n { cual = .Some(i) } }
+        let .Some(i) = cual else { return problema("$n no es ninguna de las copias.") }
+        principal = i
+    }
+    avisar("Juntando todo en $destino...")
+    let u: Union = unir(f, v, principal, destino, p.mezclar)?
+    avisar("")
+    let s: str = "Listo: $destino\n"
+    s.push("  Es ${f.copias[principal].nombre}, con ${cuantos(u.copiados, "archivo", "archivos")}.\n")
+    if u.aparte > 0 {
+        let donde: str = if p.mezclar { "en su lugar cuando estaba libre, y si no en \"$APARTE\"" } else { "en \"$APARTE\"" }
+        s.push("  ${cuantos(u.aparte, "archivo venía", "archivos venían")} de las otras copias: $donde.\n")
+    }
+    for a in u.avisos { s.push("  $a\n") }
+    if u.fallas.len() == 0 {
+        s.push("  Volví a leer todo lo copiado y es idéntico a las originales.\n")
+        s.push("  Las originales siguen donde estaban.\n")
+    } else {
+        s.push("\n  OJO: esto no llegó bien. No borres las originales:\n")
+        for x in u.fallas { s.push("    ${limpio(x)}\n") }
+    }
+    std.sys.Stdio.write_out(s)?
+    if u.fallas.len() == 0 { 0 } else { 1 }
+}
+
+/// En Windows y en Mac, lo que está solo en la nube figura entre lo que no se pudo leer.
+pub fn sobre_la_nube() -> str { match std.os.target() { .Windows | .MacOs => ", contando lo que está solo en la nube", _ => "" } }
+
+/// Lo que se encontró al buscar, para la terminal.
+pub fn contar_busqueda(h: Hallazgos, casos: Vec<Caso>, donde: str, todo: bool, p: Pintor, yo: str) -> str {
+    let s: str = "Miré ${cuantos(h.mirados, "archivo", "archivos")} en $donde.\n"
+    if h.ilegibles > 0 { s.push("No pude leer ${cuantos(h.ilegibles, "archivo o carpeta", "archivos o carpetas")}${sobre_la_nube()}.\n") }
+    let libera: u64 = 0
+    let libera_todo: u64 = 0
+    let sobran: u64 = 0
+    for c in casos {
+        libera = libera + c.libera
+        libera_todo = libera_todo + c.libera_todo
+    }
+    for clase in CLASES {
+        let de_esta: Vec<u64> = [i for i in 0..casos.len() if casos[i].clase == clase]
+        if de_esta.len() == 0 { continue }
+        s.push("\n${p.fuerte("${clase.nombre()}: ${cuantos(de_esta.len(), "grupo de copias", "grupos de copias")}")}\n")
+        for k in 0..de_esta.len() {
+            // En la terminal, diez grupos por sección ya son muchos.
+            if k >= 10 && !todo {
+                sobran = sobran + de_esta.len() - k
+                break
+            }
+            s.push("\n")
+            let c = casos[de_esta[k]]
+            for x in c.copias {
+                let papel: str = "${x.papel()}${" ".repeat(8 - x.papel().len())}"
+                s.push("  ${if x.sobra || x.luz == .Amarilla { p.veredicto(x.luz, papel) } else { papel }}${p.fuerte(x.nombre)} ${p.gris("(${tamano(x.peso)}, ${x.cuando})")}\n")
+                if !x.explicar(c.copias.len()) { continue }
+                s.push("          ${p.gris("${x.titulo}.${if x.motivos.len() > 0 { " ${con_mayuscula(x.motivos[0])}." } else { "" }}")}\n")
+            }
+            if c.eran > c.copias.len() { s.push("  Son ${c.eran} en total; comparé hasta ${c.copias.len()}.\n") }
+            s.push("  ${p.gris("Para ver el detalle: $yo${rutas_en_linea([x.ruta.clone() for x in c.copias])}")}\n")
+        }
+    }
+    if casos.len() == 0 { s.push("\nNo encontré copias.\n") }
+    if sobran > 0 { s.push("\nY ${cuantos(sobran, "grupo más", "grupos más")} (agregá --todo para verlos).\n") }
+    if h.aparte > 0 { s.push("\nAdemás hay ${cuantos(h.aparte, "grupo de carpetas copiadas enteras", "grupos de carpetas copiadas enteras")}: $yo carpetas\n") }
+    if casos.len() > 0 {
+        s.push("\n${p.fuerte("En resumen")}\n  ")
+        s.push(if libera > 0 { "Sin perder nada podés liberar ${tamano(libera)}." } else { "Ninguna copia sobra del todo: cada una tiene algo que las demás no." })
+        if libera_todo > libera { s.push(" Si no te importan las versiones viejas, podés liberar ${tamano(libera_todo)}.") }
+        s.push("\n")
+    }
+    s
+}
+
+fn mostrar_busqueda(raiz: str, que: Clase, p: Pedidos) -> u8
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, linaje.Avance, sistema.Nativo } fails { std.sys.IoError }
+{
+    let h: Hallazgos = buscar_copias(raiz, que)
+    let casos: Vec<Caso> = juzgar_grupos(h.grupos, p.json || p.html is .Some(_))
+    avisar("")
+    let grupos: Vec<Datos> = []
+    for c in casos { if c.datos is .Some(d) { grupos.push(d.clone()) } }
+    let datos = DatosBusqueda { raiz: raiz.clone(), hecho: segundos(std.sys.Clock.wall()), mirados: h.mirados, ilegibles: h.ilegibles, grupos }
+    if p.json {
+        std.sys.Stdio.write_out("${std.json.encode(datos)}\n")?
+        return 0
+    }
+    std.sys.Stdio.write_out(contar_busqueda(h, casos, corta(raiz, casa()), p.todo, pintor(), mi_comando()))?
+    if p.html is .Some(x) {
+        std.sys.Fs.write(x, std.bytes.of_str(pagina_de_busqueda(datos)))?
+        std.sys.Stdio.write_out("\nInforme guardado en $x\n")?
+    } else if casos.len() > 0 {
+        let aca: str = que.clave()
+        std.sys.Stdio.write_out("  Para verlo en el navegador: ${mi_comando()} $aca${rutas_en_linea([raiz.clone()])} --html copias.html\n")?
+    }
+    0
+}
+
+/// Cómo llamar a este programa desde cualquier carpeta, para que el comando sugerido se pueda pegar tal cual.
+pub fn mi_comando() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let yo: str = std.sys.Process.self_path() catch { std.sys.IoError { .. } => { return "linaje" } }
+    let r: str = a_barras(std.path.resolve(yo) ?? yo)
+    // Si está instalado, alcanza con su nombre.
+    let windows: bool = std.os.target() is .Windows
+    for d in (std.sys.Env.var("PATH") ?? "").split(if windows { ";" } else { ":" }) {
+        if d == "" { continue }
+        let p: str = pegar(a_barras(d), if windows { "linaje.exe" } else { "linaje" })
+        if !(std.sys.Fs.exists(p) ?? false) { continue }
+        // El primero que aparece es el que corre la terminal: si es otro, hace falta la ruta entera.
+        if a_barras(std.path.resolve(p) ?? p) == r { return "linaje" }
+        break
+    }
+    if !r.contains(" ") && !r.contains("'") { return r }
+    // PowerShell necesita el `&` para correr algo que está entre comillas.
+    if windows { "& ${entre_comillas(r)}" } else { entre_comillas(r) }
+}
+
+fn hasta_el_tope(rutas: Vec<str>) -> Vec<str> { rutas.slice(0, std.num.min(rutas.len(), MAX_COPIAS)) }
+
+fn rutas_en_linea(rutas: Vec<str>) -> str {
+    let s: str = ""
+    for r in rutas { s.push(" ${entre_comillas(r)}") }
+    s
+}

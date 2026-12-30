@@ -1,0 +1,202 @@
+namespace linaje
+
+pub const APARTE: str = "_otras copias"
+
+/// Un archivo que hay que llevar a la carpeta nueva.
+struct Traslado { copia: u64, archivo: u64, destino: str }
+
+pub struct Union {
+    /// Cuál quedó como principal.
+    pub principal: u64,
+    pub copiados: u64,
+    pub aparte: u64,
+    /// Lo que falló o quedó distinto al original. Si hay algo acá, la unión no sirve para borrar nada.
+    pub fallas: Vec<str>,
+    pub avisos: Vec<str>,
+}
+
+/// La copia que va a quedar como principal: la editada más recientemente.
+pub fn mas_nueva(f: Familia) -> u64 {
+    let mejor: u64 = 0
+    for i in 0..f.copias.len() {
+        if (f.copias[i].vida_o_sello() ?? 0) > (f.copias[mejor].vida_o_sello() ?? 0) { mejor = i }
+    }
+    mejor
+}
+
+fn en_principal(f: Familia, a: Archivo, principal: u64) -> bool {
+    let .Some(l) = f.donde.get_view(a.id) else { return false }
+    for d in l { if d.0 == principal { return true } }
+    false
+}
+
+fn planear_traslados(f: Familia, principal: u64, mezclar: bool) -> Vec<Traslado> {
+    let r: Vec<Traslado> = []
+    let puestos: Set<git.Oid> = Set.new()
+    let ocupadas = Ocupadas { archivos: Set.new(), carpetas: Set.new() }
+    for i in 0..f.copias[principal].archivos.len() {
+        let a = f.copias[principal].archivos[i]
+        r.push(Traslado { copia: principal, archivo: i, destino: a.ruta.clone() })
+        // Lo generado va igual, pero no cuenta como que ese contenido ya esté a salvo.
+        if !a.generado { puestos.insert(a.id) }
+        ocupadas.ocupar(a.ruta)
+    }
+    for c in 0..f.copias.len() {
+        if c == principal { continue }
+        for i in 0..f.copias[c].archivos.len() {
+            let a = f.copias[c].archivos[i]
+            if a.generado || a.peso == 0 || !puestos.insert(a.id) { continue }
+            let libre: bool = mezclar && !ocupadas.choca(a.ruta)
+            let destino: str = if libre { a.ruta.clone() } else { "$APARTE/${carpeta_segura(f.copias[c].nombre)}/${a.ruta}" }
+            ocupadas.ocupar(destino)
+            r.push(Traslado { copia: c, archivo: i, destino })
+        }
+    }
+    r
+}
+
+fn carpeta_segura(nombre: str) -> str { nombre.replace("/", " de ") }
+
+/// Los lugares ya usados en la carpeta nueva. En minúsculas: Windows y Mac no distinguen `Foto.jpg` de `foto.jpg`.
+struct Ocupadas { archivos: Set<str>, carpetas: Set<str> }
+
+fn Ocupadas.ocupar(mut o: Ocupadas, como_viene: str) {
+    let ruta: str = std.text.lower(como_viene)
+    o.archivos.insert(ruta.clone())
+    let p: str = std.path.parent(ruta) ?? ""
+    while p != "" && p != "." && o.carpetas.insert(p.clone()) { p = std.path.parent(p) ?? "" }
+}
+
+/// La ruta está ocupada, o para usarla un archivo tendría que ser carpeta (o al revés).
+fn Ocupadas.choca(o: Ocupadas, como_viene: str) -> bool {
+    let ruta: str = std.text.lower(como_viene)
+    if o.archivos.contains_str(ruta) || o.carpetas.contains_str(ruta) { return true }
+    let p: str = std.path.parent(ruta) ?? ""
+    while p != "" && p != "." {
+        if o.archivos.contains_str(p) { return true }
+        p = std.path.parent(p) ?? ""
+    }
+    false
+}
+
+fn llevar(desde: str, hasta: str, a: Archivo) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(hasta) ?? ".")?
+    if a.enlace {
+        std.sys.Fs.symlink(std.sys.Fs.read_link(desde)?, hasta)?
+        return
+    }
+    let _ = std.sys.Fs.copy_file_with(desde, hasta, std.sys.CopyOptions { overwrite: .FailIfExists })?
+    let t = std.time.Timestamp { ns: a.fecha * 1000000000 }
+    std.sys.Fs.set_times(hasta, .At { value: t }, .At { value: t })?
+}
+
+/// Copia una carpeta tal cual y comprueba cada archivo contra el original.
+fn clonar(desde: str, hasta: str, mut fallas: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let faltan: Vec<str> = [""]
+    while faltan.len() > 0 {
+        let rel: str = faltan.pop() ?? break
+        std.sys.Fs.make_dir_all(pegar(hasta, rel))?
+        for e in std.sys.Fs.list(pegar(desde, rel))? {
+            let ruta: str = pegar(rel, e.name)
+            let s = std.sys.Fs.lstat("$desde/$ruta")?
+            match s.kind {
+                .Dir => { faltan.push(ruta.clone()) },
+                .File | .Symlink => {
+                    let a = Archivo { ruta: ruta.clone(), peso: s.len, fecha: segundos(s.modified), id: git.Oid.zero(.Sha1), enlace: s.kind == .Symlink }
+                    llevar("$desde/$ruta", "$hasta/$ruta", a)?
+                    if !a.enlace {
+                        let x = identidad("$desde/$ruta", s.len)?
+                        let y = identidad("$hasta/$ruta", s.len)?
+                        if x.id is .None || x.id != y.id { fallas.push("$hasta/$ruta") }
+                    }
+                },
+                .Other => {},
+            }
+        }
+    }
+}
+
+/// Arma en `destino` una carpeta con todo lo que hay repartido en las copias. Las originales no se tocan.
+/// La principal queda como está; lo que solo tienen las otras va aparte, para no revivir archivos borrados a propósito.
+pub fn unir(f: Familia, v: Vec<Veredicto>, principal: u64, destino: str, mezclar: bool) -> Union
+    needs { std.sys.Fs } fails { std.sys.IoError }
+{
+    let u = Union { principal, copiados: 0, aparte: 0, fallas: [], avisos: [] }
+    std.sys.Fs.make_dir_all(destino)?
+    let notas: str = ""
+    let traslados = planear_traslados(f, principal, mezclar)
+    let logrados: Set<git.Oid> = Set.new()
+    let riesgos: Map<(u64, u64), Riesgo> = Map.new()
+    for c in 0..v.len() { for r in v[c].riesgos { riesgos.insert((c, r.archivo), r) } }
+    for t in traslados {
+        let a = f.copias[t.copia].archivos[t.archivo]
+        let desde: str = pegar(f.copias[t.copia].base, a.ruta)
+        let hasta: str = "$destino/${t.destino}"
+        llevar(desde, hasta, a) catch { std.sys.IoError { .. } => {
+            u.fallas.push(desde.clone())
+            continue
+        } }
+        // Se vuelve a leer lo escrito: así se sabe que llegó entero y que el original no cambió en el medio.
+        let sano: bool = if a.enlace { true } else {
+            let l = identidad(hasta, a.peso) catch { std.sys.IoError { .. } => Leido { id: .None, peso: 0 } }
+            l.id == .Some(a.id)
+        }
+        if !sano {
+            u.fallas.push(desde.clone())
+            continue
+        }
+        if !a.generado { logrados.insert(a.id) }
+        u.copiados = u.copiados + 1
+        if t.copia != principal {
+            u.aparte = u.aparte + 1
+            notas.push("${t.destino}\n    viene de $desde\n")
+            if riesgos.get_cloned((t.copia, t.archivo)) is .Some(r) { notas.push("    ${contar_riesgo(f, t.copia, r)}\n") }
+        }
+    }
+    // Los historiales de git: el de la principal en su lugar; los otros, solo si traen commits que todavía no llegaron.
+    // No alcanza con mirar los que tiene una sola copia: dos pueden compartir algo que la principal no tiene.
+    let guardados: Set<git.Oid> = Set.new()
+    let turno: Vec<u64> = [principal]
+    for c in 0..f.copias.len() { if c != principal { turno.push(c) } }
+    for c in turno {
+        let trae: bool = false
+        for o in f.copias[c].historia.commits.keys_view() { if guardados.insert(o) { trae = true } }
+        if c != principal && !trae && !f.copias[c].historia.rota { continue }
+        for g in f.copias[c].gits {
+            let desde: str = pegar(pegar(f.copias[c].base, g), ".git")
+            let hasta: str = if c == principal { pegar(pegar(destino, g), ".git") }
+                else { pegar("$destino/$APARTE/${carpeta_segura(f.copias[c].nombre)}", pegar(g, "historial.git")) }
+            let s = std.sys.Fs.lstat(desde)?
+            if s.kind != .Dir {
+                u.avisos.push("El git de ${pegar(f.copias[c].nombre, g)} vive en otra carpeta y no lo copié.")
+                if trae { u.fallas.push(desde.clone()) }
+                continue
+            }
+            clonar(desde, hasta, mut u.fallas)?
+            if c != principal { notas.push("$APARTE/${carpeta_segura(f.copias[c].nombre)}/${pegar(g, "historial.git")}\n    historial de ${f.copias[c].nombre}, con commits que la principal no tiene. Para verlos: git --git-dir=\"$hasta\" log --all\n") }
+        }
+    }
+    // La cuenta final no confía en el plan: repasa todas las copias y busca cada contenido entre lo que llegó sano.
+    for c in f.copias {
+        for a in c.archivos {
+            if a.generado || a.peso == 0 || logrados.contains(a.id) { continue }
+            let falta: str = pegar(c.base, a.ruta)
+            if !u.fallas.contains(falta) { u.fallas.push(falta) }
+        }
+        for i in c.ilegibles { u.fallas.push(pegar(c.base, i)) }
+        // Lo generado de la principal va con ella; lo de las otras no se trae, y hay que decirlo.
+        let generados: u64 = 0
+        for a in c.archivos { if a.generado && !en_principal(f, a, principal) { generados = generados + 1 } }
+        if generados > 0 {
+            u.avisos.push("De ${c.nombre} no copié ${cuantos(generados, "archivo que se genera solo", "archivos que se generan solos")}, como los de dist o build.")
+        }
+        if c.salteadas.len() > 0 { u.avisos.push("De ${c.nombre} no copié ${enumerar(c.salteadas)}: se vuelven a crear solas.") }
+    }
+    if notas != "" {
+        std.sys.Fs.make_dir_all("$destino/$APARTE")?
+        std.sys.Fs.write("$destino/$APARTE/LEEME.txt", std.bytes.of_str(
+            "Esta carpeta es ${f.copias[principal].nombre}, más lo que solo tenían las otras copias.\n\n$notas",
+        ))?
+    }
+    u
+}

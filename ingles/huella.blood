@@ -1,0 +1,834 @@
+// Generado por herramientas/generar.py a partir de ../huella.blood. No editar acá.
+namespace linaje_en
+
+/// Hasta acá se lee un archivo para mirarle adentro. Los más grandes solo se comparan enteros.
+const MAX_TEXTO: u64 = 4194304
+const MAX_ADENTRO: u64 = 67108864
+/// Lado de la miniatura en grises con la que se comparan las fotos.
+/// Con 32 puntos, dos fotos de una ráfaga se confundían; con 64 quedan separadas.
+const LADO: u32 = 64
+/// Con esto alcanza para saber qué clase de archivo es, y casi siempre el tamaño de una foto.
+const MUESTRA: u64 = 262144
+
+/// Lo que se puede saber de un contenido mirándolo por dentro.
+pub enum Huella {
+    /// Texto común: código, notas, configuración.
+    Texto { texto: Texto },
+    /// Word, Excel, PowerPoint, LibreOffice o PDF: su texto y lo que anotó el programa que lo guardó.
+    /// `exportado`: es un PDF, que sale de otro documento.
+    Documento { texto: Texto, ficha: Ficha, exportado: bool },
+    Foto { foto: Foto },
+    /// No se puede mirar adentro: solo se sabe si es idéntico o no.
+    Otra,
+}
+
+pub struct Texto {
+    /// Un número por cada renglón distinto que dice algo, ordenados.
+    pub marcas: Vec<u64>,
+    /// Igual en dos textos que solo cambian en saltos de línea o espacios al final.
+    pub forma: u64,
+    /// Solo en documentos: cada renglón sin espacios ni signos. Un PDF corta los párrafos en otro lado que un Word,
+    /// así que hay que poder buscar un renglón adentro del texto corrido del otro.
+    pub lineas: Vec<str> = [],
+    pub corrido: str = "",
+    /// Lugares del texto corrido donde había un espacio entre dos números: "100 200" no es "100200".
+    pub cortes: Vec<u64> = [],
+    /// Sus renglones no son de fiar: los cortó un PDF o quien lo guardó como texto.
+    pub partido: bool = false,
+    /// Está guardado con una forma vieja de escribir los acentos.
+    pub antiguo: bool = false,
+}
+
+@derive(Copy)
+pub struct Ficha {
+    pub modificado: Option<i64>,
+    pub revision: u64,
+    /// La fecha dice cuándo se exportó el PDF, no cuándo se escribió lo que dice.
+    pub de_exportar: bool = false,
+    /// Resumen de las imágenes que lleva adentro: si cambia, cambió alguna.
+    pub imagenes: u64 = 0,
+    /// Algunos renglones son fórmulas, que un PDF no puede tener.
+    pub formulas: bool = false,
+}
+
+pub struct Foto {
+    pub ancho: u32,
+    pub alto: u32,
+    /// Miniatura de 64 por 64 en grises, ya derecha. Vacía si no hizo falta abrirla.
+    pub mini: Vec<u8>,
+    /// Brillo promedio de la miniatura, para descartar rápido.
+    pub brillo: u32,
+    /// Conserva los datos de la cámara.
+    pub camara: bool,
+    /// Momento de la toma según la cámara, "" si no quedó anotado.
+    pub toma: str = "",
+}
+
+pub fn marca_de(renglon: [u8]) -> u64 {
+    let h = std.hash.Xxh64.new(0)
+    h.update(renglon)
+    h.finish()
+}
+
+fn blanco(b: u8) -> bool { b == 32 || (b >= 9 && b <= 13) }
+
+/// Resume un texto. Trabaja con bytes para no depender de cómo están guardados los acentos.
+pub fn resumir(d: [u8]) -> Texto {
+    let marcas: Vec<u64> = []
+    let forma = std.hash.Xxh64.new(0)
+    let vacios: u64 = 0
+    let i: u64 = if d.len >= 3 && d[0] == 239 && d[1] == 187 && d[2] == 191 { 3 } else { 0 }
+    while i < d.len {
+        let fin: u64 = i
+        while fin < d.len && d[fin] != 10 && d[fin] != 13 { fin = fin + 1 }
+        let hasta: u64 = fin
+        while hasta > i && blanco(d[hasta - 1]) { hasta = hasta - 1 }
+        let desde: u64 = i
+        while desde < hasta && blanco(d[desde]) { desde = desde + 1 }
+        if desde == hasta { vacios = vacios + 1 } else {
+            // Los renglones vacíos del medio cuentan para la forma; los del final no.
+            while vacios > 0 {
+                forma.update("\n")
+                vacios = vacios - 1
+            }
+            forma.update(d[i..hasta])
+            forma.update("\n")
+            marcas.push(marca_de(d[desde..hasta]))
+        }
+        i = if fin + 1 < d.len && d[fin] == 13 && d[fin + 1] == 10 { fin + 2 } else { fin + 1 }
+    }
+    marcas.sort_unstable()
+    marcas.dedup()
+    Texto { marcas, forma: forma.finish() }
+}
+
+/// Resume los párrafos de un documento.
+fn resumir_renglones(r: Vec<str>) -> Texto {
+    let todo: str = ""
+    let lineas: Vec<str> = []
+    let corrido: str = ""
+    let cortes: Vec<u64> = []
+    for x in r {
+        cortes.push(corrido.len())
+        let p: str = pelar_anotando(x, corrido.len(), mut cortes)
+        // Un renglón que es solo viñetas o espacios no dice nada.
+        if p == "" { continue }
+        todo.push(p)
+        todo.push("\n")
+        corrido.push(p)
+        lineas.push(p)
+    }
+    let t: Texto = resumir(todo)
+    // Buscar adentro de un documento enorme tardaría demasiado: ahí se comparan renglones enteros.
+    if corrido.len() <= 400000 {
+        t.lineas = lineas
+        t.corrido = corrido
+        t.cortes = cortes
+    }
+    t
+}
+
+/// Saca lo que cada programa escribe a su manera: espacios, comillas, viñetas, guiones de corte, mayúsculas de estilo,
+/// el número de una lista y los puntitos con que un índice llega a la página.
+/// Lo demás queda, porque un "1,5" que pasó a "15" o un "<" que pasó a ">" es un cambio de verdad.
+pub fn pelar(crudo: str) -> str {
+    let nada: Vec<u64> = []
+    pelar_anotando(crudo, 0, mut nada)
+}
+
+/// Lo mismo, y anota en qué lugares había un espacio al lado de un número.
+fn pelar_anotando(crudo: str, antes: u64, mut cortes: Vec<u64>) -> str {
+    let s: str = std.text.lower(crudo.trim())
+    s = s[0..s.find("....") ?? s.len()].clone()
+    let r = std.bytes.Bytes.with_capacity(s.len())
+    let i: u64 = sin_numero(s)
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        let b1: u8 = if i + 1 < s.len() { s.byte(i + 1) } else { 0 }
+        let b2: u8 = if i + 2 < s.len() { s.byte(i + 2) } else { 0 }
+        if b == 226 && (b1 == 128 || b1 == 150 || b1 == 151) {
+            i = i + 3
+        } else if b == 194 && (b1 == 160 || b1 == 171 || b1 == 173 || b1 == 183 || b1 == 187) {
+            i = i + 2
+        } else if b == 239 && b1 == 187 && b2 == 191 {
+            // La marca con que Windows empieza algunos textos.
+            i = i + 3
+        } else if b == 239 && b1 == 172 && (b2 == 129 || b2 == 130) {
+            r.push_str(if b2 == 129 { "fi" } else { "fl" })
+            i = i + 3
+        } else {
+            let corte: bool = b == 45 && !std.text.is_ascii_digit(b1)
+            if b <= 32 && de_numero(b1) { cortes.push(antes + r.len()) }
+            if b > 32 && b != 34 && b != 39 && !corte { r.push_byte(b) }
+            i = i + 1
+        }
+    }
+    str.from_utf8_lossy(r.view_of())
+}
+
+/// ¿Son dos documentos que dicen exactamente lo mismo? Pueden diferir en formato, imágenes o fórmulas.
+pub fn dicen_lo_mismo(a: Huella, b: Huella) -> bool {
+    if a is .Documento { .. } && b is .Documento { .. } { return ausentes(a, b) == .Some(0) && ausentes(b, a) == .Some(0) }
+    false
+}
+
+fn de_numero(b: u8) -> bool { std.text.is_ascii_digit(b) || b == 44 || b == 45 || b == 46 }
+
+/// ¿El renglón pelado `l` está adentro del texto corrido? "Son 15" no está en "Son 150", ni "5 ruedas" en "15 ruedas".
+fn esta_adentro(t: Texto, l: str) -> bool {
+    let desde: u64 = 0
+    while desde + l.len() <= t.corrido.len() {
+        let k: u64 = t.corrido[desde..t.corrido.len()].find(l) catch { std.NotFound { .. } => { return false } }
+        let i: u64 = desde + k
+        let f: u64 = i + l.len()
+        let parte_atras: bool = i > 0 && std.text.is_ascii_digit(l.byte(0)) && de_numero(t.corrido.byte(i - 1)) && !en_lista(t.cortes.view_of(), i)
+        let sigue: bool = f < t.corrido.len() && std.text.is_ascii_digit(l.byte(l.len() - 1)) && !en_lista(t.cortes.view_of(), f)
+            && (std.text.is_ascii_digit(t.corrido.byte(f)) || (de_numero(t.corrido.byte(f)) && f + 1 < t.corrido.len() && std.text.is_ascii_digit(t.corrido.byte(f + 1)) && !en_lista(t.cortes.view_of(), f + 1)))
+        if !parte_atras && !sigue { return true }
+        desde = i + 1
+        while desde < t.corrido.len() && t.corrido.byte(desde) >= 128 && t.corrido.byte(desde) < 192 { desde = desde + 1 }
+    }
+    false
+}
+
+/// ¿A alguno de los dos le cortó los renglones otro programa? Si no, se comparan enteros.
+fn algo_partido(a: Texto, b: Texto) -> bool { a.partido || b.partido }
+
+/// ¿Este archivo dice ese renglón de `de`? Usa la misma vara que `ausentes`.
+pub fn dice(h: Huella, renglon: str, de: Huella) -> bool {
+    match h {
+        .Texto { texto } => en_lista(texto.texto_marcas(), marca_de(renglon.trim())),
+        .Documento { texto, .. } => {
+            let p: str = pelar(renglon)
+            en_lista(texto.texto_marcas(), marca_de(p)) || (p.len() >= CORTO && de is .Documento { texto: suyo, .. } && algo_partido(texto, suyo) && esta_adentro(texto, p))
+        },
+        _ => false,
+    }
+}
+
+/// ¿El documento tiene ese renglón, ya pelado, tal cual?
+pub fn tiene_renglon(h: Huella, pelado: str) -> bool {
+    if h is .Documento { texto, .. } { en_lista(texto.texto_marcas(), marca_de(pelado)) } else { false }
+}
+
+/// Un texto común, medido como documento para poder compararlo con un Word o un PDF.
+pub fn como_documento(d: [u8]) -> Huella {
+    let texto: Texto = resumir_renglones(std.text.lines(a_utf8(d)))
+    texto.partido = true
+    if texto.marcas.len() == 0 { return .Otra }
+    .Documento { texto, ficha: Ficha { modificado: .None, revision: 0 }, exportado: false }
+}
+
+/// Qué más cambia entre dos documentos que dicen lo mismo.
+pub fn que_cambia(a: Huella, b: Huella) -> str {
+    let .Documento { ficha: x, .. } = a else { return "" }
+    let .Documento { ficha: y, .. } = b else { return "" }
+    if x.imagenes != y.imagenes { "the images change" } else { "only the formatting may change" }
+}
+
+pub fn es_exportado(h: Huella) -> bool { if h is .Documento { exportado, .. } { exportado } else { false } }
+
+/// Dónde empieza el texto después de "3." o "12)". "3.5 kg" no es el número de una lista.
+fn sin_numero(s: str) -> u64 {
+    let i: u64 = 0
+    while i < s.len() && i < 3 && std.text.is_ascii_digit(s.byte(i)) { i = i + 1 }
+    if i == 0 || i + 1 >= s.len() || (s.byte(i) != 46 && s.byte(i) != 41) || std.text.is_ascii_digit(s.byte(i + 1)) { return 0 }
+    i + 1
+}
+
+/// Cuántos renglones dice `a`.
+pub fn cuantos_dice(a: Huella) -> u64 { (marcas_de(a) ?? []).len() }
+
+/// Cuántos renglones de `a` no dice `b`, o `.None` si a alguno no se le puede mirar el texto.
+pub fn ausentes(a: Huella, b: Huella) -> Option<u64> {
+    if faltantes(a, b) is .Some(f) { return .Some(f.len()) }
+    let .Some(ma) = marcas_de(a) else { return .None }
+    let .Some(mb) = marcas_de(b) else { return .None }
+    .Some(faltan_en(ma.view_of(), mb.view_of()))
+}
+
+/// Los renglones pelados de `a` que no dice `b`, cuando los dos son documentos.
+pub fn faltantes(a: Huella, b: Huella) -> Option<Set<str>> {
+    let .Documento { texto: x, ficha: fx, .. } = a else { return .None }
+    let .Documento { texto: y, exportado: xb, .. } = b else { return .None }
+    if x.corrido == "" || y.corrido == "" { return .None }
+    let estan: Set<str> = Set.new()
+    let faltan: Set<str> = Set.new()
+    for i in 0..x.lineas.len() {
+        let l: str = x.lineas[i].clone()
+        if estan.contains(l) || (fx.formulas && xb && l.starts_with("=")) { continue }
+        let esta_aca: bool = en_lista(y.texto_marcas(), marca_de(l))
+        if !esta_aca && algo_partido(x, y) {
+            // Algo cortito, como "5 kg", aparece en cualquier lado por casualidad: tiene que estar junto a su vecino,
+            // que es como queda una fila de una tabla en un PDF.
+            esta_aca = if l.len() >= CORTO { esta_adentro(y, l) }
+                else { (i > 0 && esta_adentro(y, "${x.lineas[i - 1]}${l}")) || (i + 1 < x.lineas.len() && esta_adentro(y, "${l}${x.lineas[i + 1]}")) }
+        }
+        if esta_aca {
+            estan.insert(l.clone())
+            faltan.remove(l)
+        } else { faltan.insert(l) }
+    }
+    .Some(faltan)
+}
+
+/// Con menos letras que esto, encontrar un renglón adentro de otro no prueba nada.
+const CORTO: u64 = 8
+
+fn Texto.texto_marcas(t: Texto) -> [u64] from { t } { t.marcas.view_of() }
+
+fn en_lista(l: [u64], x: u64) -> bool {
+    let desde: u64 = 0
+    let hasta: u64 = l.len
+    while desde < hasta {
+        let medio: u64 = desde + (hasta - desde) / 2
+        if l[medio] == x { return true }
+        if l[medio] < x { desde = medio + 1 } else { hasta = medio }
+    }
+    false
+}
+
+fn empieza(d: [u8], con: str) -> bool {
+    if d.len < con.len() { return false }
+    for i in 0..con.len() { if d[i] != con.byte(i) { return false } }
+    true
+}
+
+/// Un texto tal como lo guardaría un programa de hoy. El Bloc de notas viejo usaba UTF-16 o la tabla de Windows.
+fn a_utf8(d: [u8]) -> str {
+    if en_utf16(d) {
+        let grande: bool = d[0] == 254
+        let r = std.bytes.Bytes.with_capacity(d.len)
+        let i: u64 = 2
+        while i + 1 < d.len {
+            let c: u32 = unidad(d, i, grande)
+            i = i + 2
+            if c >= 55296 && c < 56320 && i + 1 < d.len {
+                let bajo: u32 = unidad(d, i, grande)
+                if bajo >= 56320 && bajo < 57344 {
+                    c = 65536 + (c - 55296) * 1024 + (bajo - 56320)
+                    i = i + 2
+                }
+            }
+            poner_letra(mut r, c)
+        }
+        return str.from_utf8_lossy(r.view_of())
+    }
+    if en_utf8(d) { return str.from_utf8_lossy(d) }
+    let r = std.bytes.Bytes.with_capacity(d.len + d.len / 8)
+    for b in d { poner_letra(mut r, if b >= 128 && b < 160 { WINDOWS[(b - 128).to_u64()] } else { b.to_u32() }) }
+    str.from_utf8_lossy(r.view_of())
+}
+
+fn resumir_antiguo(d: [u8]) -> Texto {
+    let t: Texto = resumir(a_utf8(d))
+    t.antiguo = true
+    t
+}
+
+fn en_utf8(d: [u8]) -> bool { try { let _ = str.from_utf8(d.to_vec())?; true } catch { _ => false } }
+
+fn en_utf16(d: [u8]) -> bool { d.len >= 2 && ((d[0] == 255 && d[1] == 254) || (d[0] == 254 && d[1] == 255)) }
+
+fn unidad(d: [u8], i: u64, grande: bool) -> u32 {
+    if grande { d[i].to_u32() * 256 + d[i + 1].to_u32() } else { d[i + 1].to_u32() * 256 + d[i].to_u32() }
+}
+
+fn poner_letra(mut r: std.bytes.Bytes, c: u32) {
+    if c < 128 { r.push_byte(c.to_u8()) }
+    else if c < 2048 {
+        r.push_byte((192 + c / 64).to_u8())
+        r.push_byte((128 + c % 64).to_u8())
+    } else if c < 65536 {
+        r.push_byte((224 + c / 4096).to_u8())
+        r.push_byte((128 + c / 64 % 64).to_u8())
+        r.push_byte((128 + c % 64).to_u8())
+    } else {
+        r.push_byte((240 + c / 262144).to_u8())
+        r.push_byte((128 + c / 4096 % 64).to_u8())
+        r.push_byte((128 + c / 64 % 64).to_u8())
+        r.push_byte((128 + c % 64).to_u8())
+    }
+}
+
+/// Los 32 signos que la tabla de Windows pone donde la internacional no tiene nada: comillas, rayas, el euro.
+const WINDOWS: [u32; 32] = [
+    8364, 129, 8218, 402, 8222, 8230, 8224, 8225, 710, 8240, 352, 8249, 338, 141, 381, 143,
+    144, 8216, 8217, 8220, 8221, 8226, 8211, 8212, 732, 8482, 353, 8250, 339, 157, 382, 376,
+]
+
+fn es_texto(d: [u8]) -> bool {
+    if d.len == 0 || d.len > MAX_TEXTO { return false }
+    if en_utf16(d) { return true }
+    let hasta: u64 = std.num.min(d.len, 8000)
+    for i in 0..hasta { if d[i] == 0 { return false } }
+    true
+}
+
+/// Mira un contenido por dentro. Si algo viene roto o raro, contesta `Otra` en vez de adivinar.
+/// `d` puede ser solo el principio de una foto: si no está entero, se saca el tamaño y no la miniatura.
+pub fn huella_de(d: [u8], entero: bool) -> Huella {
+    if empieza(d, "PK\u{3}\u{4}") {
+        let .Some((r, ficha)) = oficina(d) else { return .Otra }
+        if r.len() == 0 { return .Otra }
+        return .Documento { texto: resumir_renglones(r), ficha, exportado: false }
+    }
+    if empieza(d, "%PDF") {
+        let .Some(r) = hoja_pdf(d) else { return .Otra }
+        let texto: Texto = resumir_renglones(r)
+        if texto.marcas.len() == 0 { return .Otra }
+        texto.partido = true
+        return .Documento { texto, ficha: Ficha { modificado: fecha_pdf(d), revision: 0, de_exportar: true }, exportado: true }
+    }
+    if image.probe(d, image.Caps.default()) is .Some(cab) {
+        if !entero {
+            let e = exif(d)
+            let acostada: bool = e.giro >= 5
+            return .Foto { foto: Foto {
+                ancho: if acostada { cab.h } else { cab.w }, alto: if acostada { cab.w } else { cab.h },
+                mini: [], brillo: 0, camara: e.camara, toma: e.toma,
+            } }
+        }
+        if foto_de_imagen(d, cab) is .Some(foto) { return .Foto { foto } }
+        return .Otra
+    }
+    if es_texto(d) { .Texto { texto: if en_utf8(d) { resumir(d) } else { resumir_antiguo(d) } } } else { .Otra }
+}
+
+/// Los renglones legibles de un archivo suelto, para mostrar qué dice uno que no diga el otro.
+pub fn renglones_de(d: [u8]) -> Vec<str> {
+    if empieza(d, "PK\u{3}\u{4}") {
+        if oficina(d) is .Some(x) { return x.0.clone() }
+        return []
+    }
+    if empieza(d, "%PDF") { return hoja_pdf(d) ?? [] }
+    if es_texto(d) { std.text.lines(a_utf8(d)) } else { [] }
+}
+
+/// Lee un archivo y le mira adentro. Primero prueba con el principio: un video o un programa no hace falta leerlos.
+/// Una foto se abre entera solo con `abrir_foto`, porque es lo que más tarda.
+pub fn mirar(ruta: str, peso: u64, abrir_foto: bool) -> Huella needs { std.sys.Fs } {
+    if peso == 0 || peso > MAX_ADENTRO { return .Otra }
+    try {
+        if peso > MUESTRA {
+            let m: Vec<u8> = principio(ruta)?
+            let es_foto: bool = image.probe(m.view_of(), image.Caps.default()) is .Some(_)
+            if es_foto && !abrir_foto { return huella_de(m.view_of(), false) }
+            let raro_foto: bool = empieza_foto(m.view_of())
+            if !es_foto && !raro_foto && !empieza(m.view_of(), "PK\u{3}\u{4}") && !empieza(m.view_of(), "%PDF") && !es_texto(m.view_of()) { return .Otra }
+        }
+        let d: Vec<u8> = std.sys.Fs.read(ruta)?
+        huella_de(d.view_of(), abrir_foto || image.probe(d.view_of(), image.Caps.default()) is .None)
+    } catch { std.sys.IoError { .. } => .Otra }
+}
+
+/// Es una foto aunque en el principio no se alcance a ver el tamaño: algunas llevan mucha información adelante.
+fn empieza_foto(d: [u8]) -> bool { d.len > 3 && d[0] == 255 && d[1] == 216 && d[2] == 255 }
+
+fn principio(ruta: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd: std.os.Fd = std.sys.Fs.open(ruta, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let b = std.bytes.Bytes.with_capacity(MUESTRA)
+    let _ = std.sys.Fs.read_at(fd, 0, MUESTRA, mut b)?
+    b.view_of().to_vec()
+}
+
+// ---------- Word, Excel, PowerPoint y LibreOffice: un zip con XML adentro ----------
+
+fn oficina(d: [u8]) -> Option<(Vec<str>, Ficha)> {
+    try { .Some(abrir_oficina(d)?) } catch { _ => .None }
+}
+
+fn abrir_oficina(d: [u8]) -> (Vec<str>, Ficha) fails { zip.Error, xml.Error } {
+    let op = zip.Options.default()
+    let z = zip.Archive.from_bytes(d)?
+    let r: Vec<str> = []
+    let ficha = Ficha { modificado: .None, revision: 0 }
+    let formulas: Vec<str> = []
+    let rutas: Vec<str> = []
+    // Un archivo de pocos KB puede estar armado para ocupar toda la memoria al abrirlo.
+    let resto: u64 = MAX_ADENTRO
+    for e in z.entries() {
+        rutas.push(e.path.clone())
+        // El orden en que están guardadas no importa: se suman.
+        if e.path.contains("media/") || e.path.starts_with("Pictures/") { ficha.imagenes = ficha.imagenes.wrapping_add(e.crc32.to_u64() + 1) }
+    }
+    // Por largo primero, para que la hoja 10 venga después de la 9.
+    rutas.sort_by { a, b => if a.len() == b.len() { a.cmp(b) } else { a.len().cmp(b.len()) } }
+    let compartidos: Vec<str> = []
+    if z.find("xl/sharedStrings.xml") is .Some(i) {
+        renglones_xml(z.bytes_at(i, op)?.view_of(), false, [], mut compartidos, mut formulas, mut resto)?
+    }
+    for ruta in rutas {
+        if !ruta.ends_with(".xml") { continue }
+        if ruta == "docProps/core.xml" || ruta == "meta.xml" {
+            leer_ficha(z.bytes(ruta, op)?.view_of(), mut ficha)?
+            continue
+        }
+        let odf: bool = ruta == "content.xml"
+        let sirve: bool = odf || ruta == "word/document.xml" || ruta.starts_with("word/header")
+            || ruta.starts_with("word/footer") || ruta.starts_with("word/footnotes") || ruta.starts_with("word/endnotes") || ruta.starts_with("word/comments")
+            || ruta.starts_with("ppt/slides/slide") || ruta.starts_with("ppt/notesSlides/notes")
+            || ruta.starts_with("xl/worksheets/sheet")
+        if sirve { renglones_xml(z.bytes(ruta, op)?.view_of(), odf, compartidos, mut r, mut formulas, mut resto)? }
+    }
+    ficha.formulas = formulas.len() > 0
+    r.append_move(formulas)
+    (r, ficha)
+}
+
+/// Cierra un renglón en cada párrafo, fila o texto compartido.
+fn renglones_xml(d: [u8], odf: bool, compartidos: Vec<str>, mut r: Vec<str>, mut formulas: Vec<str>, mut resto: u64) fails { xml.Error, zip.Error } {
+    if d.len > resto { fail zip.Error.InflatedTooLarge { limit: MAX_ADENTRO } }
+    resto = resto - d.len
+    let s = xml.Scanner.new()
+    s.push(d)
+    s.finish()
+    let actual: str = ""
+    let parrafos: u64 = 0
+    let en_texto: bool = false
+    let en_valor: bool = false
+    let es_indice: bool = false
+    let en_formula: bool = false
+    while true {
+        let .Token { token: t } = s.next()? else { break }
+        match t.kind {
+            .StartTag | .EmptyTag => {
+                let abre: bool = t.kind == .StartTag
+                if odf {
+                    if (t.named(s.buffer(), "p") || t.named(s.buffer(), "h")) && abre { parrafos = parrafos + 1 }
+                    if t.named(s.buffer(), "tab") || t.named(s.buffer(), "s") { actual.push(" ") }
+                    if t.named(s.buffer(), "table-cell") && t.attr(s.buffer(), "table:formula") is .Some(a) {
+                        let q: str = str.from_utf8_lossy(a.value(s.buffer()))
+                        // "of:=[.A1]*2": lo de adelante dice en qué idioma está escrita.
+                        let igual: u64 = q.find("=") ?? 0
+                        formulas.push(q[igual..q.len()].clone())
+                    }
+                    if t.named(s.buffer(), "line-break") { cerrar(mut actual, mut r) }
+                } else {
+                    en_texto = abre && t.named(s.buffer(), "t")
+                    en_valor = abre && t.named(s.buffer(), "v")
+                    en_formula = abre && t.named(s.buffer(), "f")
+                    if t.named(s.buffer(), "tab") { actual.push(" ") }
+                    if t.named(s.buffer(), "br") { cerrar(mut actual, mut r) }
+                    if t.named(s.buffer(), "c") {
+                        es_indice = false
+                        if t.attr(s.buffer(), "t") is .Some(a) { es_indice = a.value(s.buffer()) == "s" }
+                    }
+                }
+            },
+            .Text | .Cdata => {
+                if en_formula { formulas.push("=${xml.decode(t.content(s.buffer())).trim()}") }
+                if !(en_texto || en_valor || parrafos > 0) { continue }
+                let crudo: [u8] = t.content(s.buffer())
+                let texto: str = if t.kind == .Cdata { str.from_utf8_lossy(crudo) } else { xml.decode(crudo) }
+                if en_valor {
+                    if actual.len() > 0 { actual.push(" | ") }
+                    if es_indice {
+                        let n: u64 = texto.trim_view().parse_u64() ?? compartidos.len()
+                        if n < compartidos.len() {
+                            // Una sola frase larga repetida en un millón de celdas también crece sin fin.
+                            if compartidos[n].len() > resto { fail zip.Error.InflatedTooLarge { limit: MAX_ADENTRO } }
+                            resto = resto - compartidos[n].len()
+                            actual.push(compartidos[n])
+                        }
+                    } else { actual.push(texto) }
+                } else { actual.push(texto) }
+            },
+            .EndTag => {
+                en_texto = false
+                en_valor = false
+                en_formula = false
+                if odf {
+                    if t.named(s.buffer(), "p") || t.named(s.buffer(), "h") {
+                        if parrafos > 0 { parrafos = parrafos - 1 }
+                        cerrar(mut actual, mut r)
+                    }
+                } else if t.named(s.buffer(), "p") || t.named(s.buffer(), "row") {
+                    cerrar(mut actual, mut r)
+                } else if t.named(s.buffer(), "si") {
+                    // Un texto compartido va entero y en su lugar: los números de las celdas lo buscan por orden.
+                    r.push(actual.clone())
+                    actual.clear()
+                }
+            },
+            _ => {},
+        }
+    }
+    cerrar(mut actual, mut r)
+}
+
+fn cerrar(mut actual: str, mut r: Vec<str>) {
+    if actual.trim_view().len() > 0 { r.push(actual.clone()) }
+    actual.clear()
+}
+
+fn leer_ficha(d: [u8], mut f: Ficha) fails { xml.Error } {
+    let s = xml.Scanner.new()
+    s.push(d)
+    s.finish()
+    let donde: u8 = 0
+    while true {
+        let .Token { token: t } = s.next()? else { break }
+        match t.kind {
+            .StartTag => {
+                donde = if t.named(s.buffer(), "modified") || t.named(s.buffer(), "date") { 1u8 }
+                    else if t.named(s.buffer(), "revision") || t.named(s.buffer(), "editing-cycles") { 2u8 }
+                    else { 0u8 }
+            },
+            .Text => {
+                let x: str = xml.decode(t.content(s.buffer())).trim()
+                if donde == 1 { f.modificado = fecha_iso(x) }
+                if donde == 2 { f.revision = x.parse_u64() ?? 0 }
+            },
+            .EndTag => { donde = 0 },
+            _ => {},
+        }
+    }
+}
+
+/// `2026-12-01T10:20:30Z`, con o sin fracción ni zona.
+fn fecha_iso(x: str) -> Option<i64> {
+    if x.len() < 19 || !std.text.is_ascii(x) { return .None }
+    let t = std.time.parse_rfc3339("${x[0..19]}Z") catch { std.Malformed { .. } => { return .None } }
+    .Some(segundos(t))
+}
+
+// ---------- PDF ----------
+
+fn buscar_bytes(d: [u8], que: str, desde: u64) -> Option<u64> {
+    let n: u64 = que.len()
+    if d.len < n || n == 0 { return .None }
+    let primero: u8 = que.byte(0)
+    let i: u64 = desde
+    while i + n <= d.len {
+        if d[i] == primero {
+            let k: u64 = 1
+            while k < n && d[i + k] == que.byte(k) { k = k + 1 }
+            if k == n { return .Some(i) }
+        }
+        i = i + 1
+    }
+    .None
+}
+
+/// La última `/ModDate (D:20261201102030...)` que aparezca sin comprimir. No mira la zona horaria.
+fn fecha_pdf(d: [u8]) -> Option<i64> {
+    let ultima: Option<i64> = .None
+    let desde: u64 = 0
+    while buscar_bytes(d, "/ModDate", desde) is .Some(i) {
+        desde = i + 8
+        let .Some(p) = buscar_bytes(d[i..std.num.min(d.len, i + 40)], "D:", 0) else { continue }
+        let a: u64 = i + p + 2
+        if a + 14 > d.len { continue }
+        let n: str = ""
+        for k in 0..14u64 {
+            let b: u8 = d[a + k]
+            if !std.text.is_ascii_digit(b) { break }
+            n.push_byte(b)
+        }
+        if n.len() < 14 { continue }
+        let iso: str = "${n[0..4]}-${n[4..6]}-${n[6..8]}T${n[8..10]}:${n[10..12]}:${n[12..14]}Z"
+        if fecha_iso(iso) is .Some(f) { ultima = .Some(f) }
+    }
+    ultima
+}
+
+// ---------- Fotos ----------
+
+fn foto_de_imagen(d: [u8], cab: image.Header) -> Option<Foto> {
+    try {
+        // Un JPEG se puede abrir ya achicado, que es mucho más rápido: a un octavo, un cuarto o la mitad.
+        let lado: u32 = std.num.min(cab.w, cab.h)
+        let octavos: u32 = if cab.format != .Jpeg || lado < 320 { 8 } else if lado >= 1280 { 1 } else if lado >= 640 { 2 } else { 4 }
+        let im: image.Image = if octavos < 8 { image.jpeg_decode(d, image.Caps.default(), octavos)? }
+            else { image.decode(d, image.Caps.default())? }
+        let e = exif(d)
+        let chica: Vec<u8> = achicar(im, cab.w.to_u64() * octavos.to_u64(), cab.h.to_u64() * octavos.to_u64())
+        let mini: Vec<u8> = Vec.zeroed_u8(LADO.to_u64() * LADO.to_u64())
+        let suma: u32 = 0
+        for y in 0..LADO.to_u64() {
+            for x in 0..LADO.to_u64() {
+                let v: u8 = chica[y * LADO.to_u64() + x]
+                mini[enderezar(x, y, e.giro)] = v
+                suma = suma + v.to_u32()
+            }
+        }
+        let acostada: bool = e.giro >= 5
+        .Some(Foto {
+            ancho: if acostada { cab.h } else { cab.w }, alto: if acostada { cab.w } else { cab.h },
+            mini, brillo: suma / (LADO * LADO), camara: e.camara, toma: e.toma,
+        })
+    } catch { _ => .None }
+}
+
+/// Promedia la foto en LADO por LADO cuadros, en grises. Las medidas vienen en octavos de punto: un JPEG de 1346 de ancho
+/// abierto a un octavo mide 168,25 y no 169, y esa diferencia alcanza para que una foto con mucho detalle parezca otra.
+fn achicar(im: image.Image, ancho8: u64, alto8: u64) -> Vec<u8> {
+    let n: u64 = LADO.to_u64()
+    // Cada punto mide UNO, y cada cuadro ancho8 por alto8: todo queda en números enteros.
+    let uno: u64 = n * 8
+    let w: u64 = im.w.to_u64()
+    let h: u64 = im.h.to_u64()
+    let total: Vec<u64> = Vec.filled(n * n, 0)
+    let fila: Vec<u64> = Vec.filled(n, 0)
+    for r in 0..h {
+        for c in 0..n { fila[c] = 0 }
+        let c: u64 = 0
+        for k in 0..w {
+            let p: u64 = (r * w + k) * 4
+            let gris: u64 = (im.pixels[p].to_u64() * 77 + im.pixels[p + 1].to_u64() * 150 + im.pixels[p + 2].to_u64() * 29) / 256
+            // Lo transparente se cuenta como blanco.
+            let a: u64 = im.pixels[p + 3].to_u64()
+            let v: u64 = if a == 255 { gris } else { (gris * a + 255 * (255 - a)) / 255 }
+            let desde: u64 = k * uno
+            let hasta: u64 = desde + uno
+            while c < n && desde < hasta {
+                let fin: u64 = std.num.min(hasta, (c + 1) * ancho8)
+                fila[c] = fila[c] + v * (fin - desde)
+                desde = fin
+                if fin < hasta || fin == (c + 1) * ancho8 { c = c + 1 }
+            }
+        }
+        let desde: u64 = r * uno
+        let hasta: u64 = desde + uno
+        let y: u64 = desde / alto8
+        while y < n && desde < hasta {
+            let fin: u64 = std.num.min(hasta, (y + 1) * alto8)
+            for x in 0..n { total[y * n + x] = total[y * n + x] + fila[x] * (fin - desde) }
+            desde = fin
+            y = y + 1
+        }
+    }
+    [(t / (ancho8 * alto8)).to_u8() for t in total]
+}
+
+/// Dónde queda el punto (x, y) después de aplicar el giro que anotó la cámara.
+fn enderezar(x: u64, y: u64, giro: u16) -> u64 {
+    let m: u64 = LADO.to_u64() - 1
+    let n: u64 = LADO.to_u64()
+    match giro {
+        2 => y * n + (m - x),
+        3 => (m - y) * n + (m - x),
+        4 => (m - y) * n + x,
+        5 => x * n + y,
+        6 => x * n + (m - y),
+        7 => (m - x) * n + (m - y),
+        8 => (m - x) * n + y,
+        _ => y * n + x,
+    }
+}
+
+struct Exif { giro: u16, camara: bool, toma: str }
+
+/// Lee del JPEG solo tres datos: cómo se giró la cámara, si quedó anotado el modelo y el momento de la toma.
+fn exif(d: [u8]) -> Exif {
+    let nada = Exif { giro: 1, camara: false, toma: "" }
+    if !(d.len > 4 && d[0] == 255 && d[1] == 216) { return nada }
+    let tope: u64 = std.num.min(d.len, 65536)
+    let .Some(p) = buscar_bytes(d[0..tope], "Exif\0\0", 0) else { return nada }
+    let base: u64 = p + 6
+    if base + 8 > tope { return nada }
+    let chico: bool = d[base] == 73
+    let ifd: u64 = base + entero(d, base + 4, 4, chico)
+    if ifd + 2 > tope { return nada }
+    let cuantos: u64 = entero(d, ifd, 2, chico)
+    let e = nada
+    for k in 0..cuantos {
+        let o: u64 = ifd + 2 + k * 12
+        if o + 12 > tope { break }
+        let etiqueta: u64 = entero(d, o, 2, chico)
+        if etiqueta == 274 {
+            let g: u64 = entero(d, o + 8, 2, chico)
+            if g >= 1 && g <= 8 { e.giro = g.to_u16() }
+        }
+        if etiqueta == 272 || etiqueta == 271 { e.camara = true }
+        // La fecha de la toma está en una segunda lista.
+        if etiqueta == 34665 { e.toma = toma_de(d, base, base + entero(d, o + 8, 4, chico), tope, chico) }
+    }
+    e
+}
+
+fn entero(d: [u8], en: u64, n: u64, chico: bool) -> u64 {
+    let v: u64 = 0
+    for k in 0..n {
+        let b: u8 = if chico { d[en + n - 1 - k] } else { d[en + k] }
+        v = v * 256 + b.to_u64()
+    }
+    v
+}
+
+/// "2026:12:23 18:04:11", con la fracción de segundo si la cámara la anotó.
+fn toma_de(d: [u8], base: u64, ifd: u64, tope: u64, chico: bool) -> str {
+    if ifd + 2 > tope { return "" }
+    let cuando: str = ""
+    let fraccion: str = ""
+    for k in 0..entero(d, ifd, 2, chico) {
+        let o: u64 = ifd + 2 + k * 12
+        if o + 12 > tope { break }
+        let etiqueta: u64 = entero(d, o, 2, chico)
+        if etiqueta != 36867 && etiqueta != 37521 { continue }
+        let largo: u64 = entero(d, o + 4, 4, chico)
+        let en: u64 = if largo <= 4 { o + 8 } else { base + entero(d, o + 8, 4, chico) }
+        if largo > 40 || en + largo > tope { continue }
+        let x: str = ""
+        for b in d[en..en + largo] { if b > 32 && b < 127 { x.push_byte(b) } }
+        if etiqueta == 36867 { cuando = x } else { fraccion = x }
+    }
+    if cuando.len() < 18 || cuando.starts_with("0000") { return "" }
+    if fraccion == "" { cuando } else { "${cuando}.${fraccion}" }
+}
+
+/// Dos tomas distintas de la misma escena, según el reloj de la cámara.
+fn otra_toma(a: str, b: str) -> bool {
+    if a == "" || b == "" { return false }
+    // Si a una le falta la fracción, se comparan solo los segundos.
+    let n: u64 = std.num.min(a.find(".") ?? a.len(), b.find(".") ?? b.len())
+    if a[0..n] != b[0..n] { return true }
+    a.contains(".") && b.contains(".") && a != b
+}
+
+/// Con cuánta diferencia de proporción dos fotos todavía pueden ser la misma.
+pub fn misma_proporcion(a: Foto, b: Foto) -> bool {
+    // ancho/alto con hasta 2% de diferencia, sin usar decimales.
+    let p: u64 = a.ancho.to_u64() * b.alto.to_u64()
+    let q: u64 = b.ancho.to_u64() * a.alto.to_u64()
+    std.num.max(p, q) - std.num.min(p, q) <= std.num.max(p, q) / 50
+}
+
+/// ¿Se ven igual? Misma proporción, miniaturas casi idénticas y ningún reloj que diga lo contrario.
+/// Los límites salen de medir 90 fotos recomprimidas y achicadas contra otras tantas movidas un 1%.
+pub fn misma_foto(a: Foto, b: Foto) -> bool {
+    if a.mini.len() == 0 || a.mini.len() != b.mini.len() || otra_toma(a.toma, b.toma) { return false }
+    let br: u32 = if a.brillo > b.brillo { a.brillo - b.brillo } else { b.brillo - a.brillo }
+    if br > DIFERENCIA_DE_BRILLO || !misma_proporcion(a, b) { return false }
+    let suma: u64 = 0
+    let peor: u64 = 0
+    for i in 0..a.mini.len() {
+        let x: u64 = a.mini[i].to_u64()
+        let y: u64 = b.mini[i].to_u64()
+        let dif: u64 = std.num.max(x, y) - std.num.min(x, y)
+        suma = suma + dif
+        peor = std.num.max(peor, dif)
+    }
+    suma * 2 <= a.mini.len() * 7 && peor <= 55
+}
+
+pub const DIFERENCIA_DE_BRILLO: u32 = 4
+
+/// Cuántos renglones de `a` no están en `b`. Las dos listas vienen ordenadas.
+pub fn faltan_en(a: [u64], b: [u64]) -> u64 {
+    let i: u64 = 0
+    let j: u64 = 0
+    let n: u64 = 0
+    while i < a.len {
+        if j == b.len || a[i] < b[j] {
+            n = n + 1
+            i = i + 1
+        } else if a[i] == b[j] {
+            i = i + 1
+            j = j + 1
+        } else { j = j + 1 }
+    }
+    n
+}

@@ -1,0 +1,609 @@
+// Generado por herramientas/generar.py a partir de ../dibujo.blood. No editar acá.
+namespace linaje_en
+
+// Cómo se ve la pantalla: un gel a oscuras. Gris es lo repetido, ocre lo viejo, y lo que brilla
+// en amarillo existe en un solo lugar.
+
+@derive(Copy, Eq, Show)
+pub enum Tinta {
+    Normal, Fuerte, Gris,
+    /// Dónde está el cursor y qué tecla apretar.
+    Marca,
+    /// Las bandas del gel: repetido, viejo, único.
+    Igual, Vieja, Unica,
+}
+
+/// Un pedazo de renglón con su color.
+pub struct Pedazo { pub s: str, pub t: Tinta }
+
+fn con(t: Tinta, s: str) -> Pedazo { Pedazo { s: s.clone(), t } }
+
+const FONDO: u32 = 0x1c1b19
+const FONDO_ELEGIDO: u32 = 0x2e2c28
+
+fn hex(c: u32) -> ui.tokens.PackedColor { ui.tokens.PackedColor.hex(c) }
+
+/// El tema propio. Con solo 16 colores se deja el fondo de la terminal, que ahí no se puede elegir bien.
+pub fn tema(profundidad: std.sys.ColorDepth) -> tui.Theme {
+    if pocos_colores(profundidad) { return tui.Theme { depth: profundidad } }
+    tui.Theme {
+        depth: profundidad, sunken: hex(FONDO), base: hex(FONDO), raised: hex(FONDO), overlay: hex(0x26241f), selected: hex(FONDO_ELEGIDO),
+        text: tui.InkPen { foreground: hex(0xd8d4ca) }, border: hex(0x5c5953), border_focus: hex(0xffd23f),
+    }
+}
+
+fn pocos_colores(p: std.sys.ColorDepth) -> bool { p != .Truecolor && p != .C256 }
+
+fn color_de(t: Tinta, pocos: bool) -> ui.tokens.PackedColor {
+    if pocos {
+        return match t {
+            .Marca | .Unica => ui.tokens.PackedColor.ansi(11),
+            .Vieja => ui.tokens.PackedColor.ansi(3),
+            .Igual => ui.tokens.PackedColor.ansi(8),
+            _ => ui.tokens.PackedColor.default(),
+        }
+    }
+    ui.tokens.PackedColor.hex(match t {
+        .Normal => 0xd8d4ca, .Fuerte => 0xf6f2e7, .Gris => 0x959188, .Igual => 0x6b6964, .Vieja => 0xe0812a, .Marca | .Unica => 0xffd23f,
+    })
+}
+
+fn tinta_de(l: Luz) -> Tinta { match l { .Verde => .Gris, .Amarilla => .Vieja, .Roja => .Unica } }
+
+fn ancho_de(s: str) -> u64 { std.text.str_width(s) }
+
+/// Justo `w` columnas: corta si sobra, rellena si falta.
+fn justo(s: str, w: u64) -> str {
+    let l: str = limpio(s)
+    let r: str = if ancho_de(l) > w { ui.tokens.fit(l, w, .Right) } else { l }
+    "${r}${" ".repeat(w - std.num.min(w, ancho_de(r)))}"
+}
+
+/// Una ruta que no entra pierde el principio: lo que la distingue está al final.
+fn ruta_en(s: str, w: u64) -> str {
+    let l: str = limpio(s)
+    if ancho_de(l) > w { ui.tokens.fit(l, w, .Left) } else { l }
+}
+
+fn a_la_derecha(s: str, w: u64) -> str { "${" ".repeat(w - std.num.min(w, ancho_de(s)))}${s}" }
+
+fn renglon(mut v: tui.View<Novedad>, l: Vec<Pedazo>) { renglon_en(mut v, l, false) }
+
+/// El renglón elegido lleva un fondo apenas más claro, de lado a lado.
+fn renglon_en(mut v: tui.View<Novedad>, l: Vec<Pedazo>, elegido: bool) {
+    let pocos: bool = pocos_colores(v.theme().depth)
+    let fondo: ui.tokens.PackedColor = if elegido && !pocos { ui.tokens.PackedColor.hex(FONDO_ELEGIDO) } else { ui.tokens.PackedColor.default() }
+    v.rich(.{ width: .Fill, height: .fixed(1), background: fondo }) { mut v =>
+        for x in l {
+            if x.s != "" { v.span(x.s, tui.Style { foreground: color_de(x.t, pocos), background: fondo, bold: x.t == .Fuerte || x.t == .Marca || x.t == .Unica, dim: pocos && x.t == .Gris }) }
+        }
+    }
+}
+
+fn vacio(mut v: tui.View<Novedad>) { v.text(" ", .{ height: .fixed(1) }) }
+
+/// Un carril de gel: bandas más o menos cargadas, siempre las mismas para la misma columna.
+/// Al trabajar se va llenando de izquierda a derecha.
+pub fn carril(ancho: u64, lleno: u64) -> Vec<Pedazo> {
+    let r: Vec<Pedazo> = []
+    for i in 0..ancho {
+        if i >= lleno {
+            r.push(con(.Igual, "▁".repeat(ancho - i)))
+            break
+        }
+        // Mezclar bien el número de banda evita que el dibujo se repita.
+        let b: u64 = i / 2
+        let n: u64 = ((b * 7919 + 104729) * (b + 31) / 64) % 29
+        r.push(con(if n == 4 { .Unica } else if n == 9 { .Vieja } else if n % 3 == 1 { .Gris } else { .Igual },
+            if n < 7 || n == 9 { "█" } else if n < 12 { "▓" } else if n < 16 { "▒" } else if n < 20 { "░" } else { " " }))
+    }
+    r
+}
+
+/// El carril de lo que se encontró: una banda por grupo, más ancha cuanto más pesa.
+/// Gris si sobra algo, ocre si hay que mirarlo, amarillo si cada copia tiene algo propio.
+pub fn carril_de(casos: Vec<Caso>, cuales: Vec<u64>, ancho: u64) -> Vec<Pedazo> {
+    let r: Vec<Pedazo> = []
+    if cuales.len() == 0 || ancho < 2 { return [con(.Igual, "▁".repeat(ancho))] }
+    // Si no entran todos con un espacio al medio, varios comparten banda y se ve el que más importa.
+    let n: u64 = std.num.min(cuales.len(), ancho / 2)
+    let lugar: u64 = std.num.min(ancho / n, 12)
+    for i in 0..n {
+        let tinta: Tinta = .Igual
+        let pesa: u64 = 0
+        for k in i * cuales.len() / n..(i + 1) * cuales.len() / n {
+            let suya: Tinta = .Unica
+            for x in casos[cuales[k]].copias {
+                pesa = std.num.max(pesa, x.peso)
+                if x.sobra && x.luz == .Verde { suya = .Igual } else if x.luz == .Amarilla && suya == .Unica { suya = .Vieja }
+            }
+            if suya == .Unica || tinta == .Igual { tinta = suya }
+        }
+        let cifras: u64 = 0
+        while pesa > 0 {
+            pesa = pesa / 10
+            cifras = cifras + 1
+        }
+        let banda: u64 = std.num.max(1, std.num.min(cifras, 10) * (lugar - 1) / 10)
+        r.push(con(tinta, (if cifras > 6 { "█" } else if cifras > 4 { "▓" } else { "▒" }).repeat(banda)))
+        r.push(con(.Normal, " ".repeat(lugar - banda)))
+    }
+    if ancho > lugar * n { r.push(con(.Normal, " ".repeat(ancho - lugar * n))) }
+    r
+}
+
+/// Pasa el texto pintado para la terminal a tramos, partiendo los renglones que no entran.
+pub fn en_tramos(texto: str, ancho: u64) -> Vec<Vec<Pedazo>> {
+    let r: Vec<Vec<Pedazo>> = []
+    for l in texto.lines() {
+        let sangria: u64 = 0
+        while sangria < l.len() && l.byte(sangria) == 32 { sangria = sangria + 1 }
+        let fila: Vec<Pedazo> = []
+        let usado: u64 = 0
+        let t: Tinta = .Normal
+        for (k, pedazo) in partir_colores(l) {
+            if k is .Some(codigo) { t = tinta_de_codigo(codigo) }
+            for w in palabras_con_espacio(pedazo) {
+                let n: u64 = ancho_de(w)
+                if usado + ancho_de(w.trim_end()) > ancho && usado > sangria {
+                    r.push(fila)
+                    fila = [con(.Normal, " ".repeat(sangria + 2))]
+                    usado = sangria + 2
+                }
+                // El espacio del final puede no entrar; una palabra más larga que la pantalla se corta.
+                let entra: str = if usado + n <= ancho { w.clone() } else { ui.tokens.fit(w.trim_end(), ancho - std.num.min(usado, ancho), .Right) }
+                usado = usado + ancho_de(entra)
+                fila.push(Pedazo { s: entra, t })
+            }
+        }
+        r.push(fila)
+    }
+    r
+}
+
+fn tinta_de_codigo(c: str) -> Tinta {
+    match c { "1" => .Fuerte, "2" => .Gris, "33" => .Vieja, "1;33" | "30;43" => .Unica, _ => .Normal }
+}
+
+/// Separa "\e[1mhola\e[0m" en pedazos con el código que los empieza.
+fn partir_colores(l: str) -> Vec<(Option<str>, str)> {
+    let r: Vec<(Option<str>, str)> = []
+    let partes: Vec<str> = l.split("\u{1b}[")
+    for i in 0..partes.len() {
+        if i == 0 {
+            if partes[0] != "" { r.push((.None, partes[0].clone())) }
+            continue
+        }
+        let m: u64 = partes[i].find("m") ?? 0
+        r.push((.Some(partes[i][0..m].clone()), partes[i][std.num.min(m + 1, partes[i].len())..partes[i].len()].clone()))
+    }
+    r
+}
+
+/// "una casa" da "una " y "casa".
+fn palabras_con_espacio(s: str) -> Vec<str> {
+    let r: Vec<str> = []
+    let desde: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i) == 32 && i + 1 < s.len() && s.byte(i + 1) != 32 {
+            r.push(s[desde..i + 1].clone())
+            desde = i + 1
+        }
+    }
+    if desde < s.len() { r.push(s[desde..s.len()].clone()) }
+    r
+}
+
+/// Desde qué renglón mostrar para que se vea el elegido, con algo de contexto.
+fn desde_donde(elegido: u64, total: u64, alto: u64) -> u64 {
+    if total <= alto { return 0 }
+    std.num.min(elegido - std.num.min(elegido, alto / 2), total - alto)
+}
+
+fn teclas(mut v: tui.View<Novedad>, l: Vec<(str, str)>, ancho: u64) {
+    let t: Vec<Pedazo> = []
+    let usado: u64 = 0
+    for (k, que) in l {
+        let n: u64 = ancho_de(k) + ancho_de(que) + 4
+        // En una terminal angosta entran las primeras, que son las que más se usan.
+        if usado + n > ancho + 3 { break }
+        usado = usado + n
+        if t.len() > 0 { t.push(con(.Gris, "   ")) }
+        t.push(con(.Marca, k))
+        t.push(con(.Gris, " ${que}"))
+    }
+    renglon(mut v, t)
+}
+
+pub fn Pantalla.dibujar(s: Pantalla, mut v: tui.View<Novedad>) {
+    let ancho: u64 = std.num.max(v.width().to_u64(), 24) - 4
+    let alto: u64 = std.num.max(v.height().to_u64(), 10) - 2
+    v.col(.{ width: .Fill, height: .Fill, padding: .xy(2, 1) }) { mut v =>
+        // Título, lugar y el carril: el mismo encabezado en todas las vistas.
+        let lugar: str = match s.vista { .Resultados | .Grupo | .Detalle => if s.donde == "~" { "home folder" } else { s.donde.clone() }, _ => "" }
+        let largo: u64 = ancho - std.num.min(ancho, 10 + if lugar == "" { 0 } else { ancho_de(lugar) + 2 })
+        let cabeza: Vec<Pedazo> = [con(.Fuerte, "linaje  ")]
+        let lleno: u64 = if s.vista != .Trabajando { largo } else if s.total == 0 { (s.hecho / 700) % std.num.max(largo, 1) } else { std.num.min(s.hecho, s.total) * largo / s.total }
+        for t in if (s.vista == .Resultados || s.vista == .Grupo || s.vista == .Detalle) && s.casos.len() > 0 { carril_de(s.casos, s.visibles(), largo) } else { carril(largo, lleno) } { cabeza.push(t.clone()) }
+        if lugar != "" { cabeza.push(con(.Gris, "  ${lugar}")) }
+        renglon(mut v, cabeza)
+        vacio(mut v)
+        // Quedan: encabezado (2), aviso y teclas (3).
+        let cuerpo: u64 = alto - std.num.min(alto, 5)
+        v.col(.{ width: .Fill, height: .fixed(cuerpo.to_u16()) }) { mut v =>
+            match s.vista {
+                .Inicio => s.dibujar_inicio(mut v, ancho, cuerpo),
+                .Trabajando => s.dibujar_trabajo(mut v),
+                .Resultados => s.dibujar_resultados(mut v, ancho, cuerpo),
+                .Grupo => s.dibujar_grupo(mut v, ancho, cuerpo),
+                .Detalle => dibujar_texto(mut v, s.texto, ancho, cuerpo, s.corrido),
+                .Orden => s.dibujar_orden(mut v, ancho, cuerpo),
+                .Ayuda => dibujar_texto(mut v, AYUDA, ancho, cuerpo, s.corrido),
+            }
+        }
+        renglon(mut v, [con(if s.aviso == "" { .Normal } else { .Fuerte }, if s.aviso == "" { " " } else { justo(s.aviso, ancho) })])
+        vacio(mut v)
+        s.dibujar_teclas(mut v, ancho)
+    }
+    if s.cartel is .Some(c) { dibujar_cartel(c, mut v, ancho) }
+}
+
+fn Pantalla.dibujar_teclas(s: Pantalla, mut v: tui.View<Novedad>, ancho: u64) {
+    if s.cartel is .Some(c) {
+        teclas(mut v, if c.si is .Some(_) { [("arrows", "move"), ("enter", "choose"), ("esc", "no")] } else { [("enter", "continue")] }, ancho)
+        return
+    }
+    teclas(mut v, match s.vista {
+        .Inicio => if s.consulta.contains("/") { [("arrows", "move"), ("enter", "choose"), ("esc", "clear")] }
+            else { [("arrows", "move"), ("enter", "choose"), ("esc", if s.consulta != "" { "clear" } else if s.menu != .Principal { "back" } else { "quit" })] },
+        .Trabajando => [("esc", "stop")],
+        .Resultados => if s.filtrando { [("enter", "done"), ("esc", "remove the filter")] }
+            else if s.casos.len() == 0 { [("esc", "back")] }
+            else { [("arrows", "move"), ("enter", "choose"), ("esc", "back"), ("tab", "next section"), ("space", "mark several"), ("/", "search by name")] },
+        .Grupo => [("arrows", "move"), ("enter", "choose"), ("esc", "back")],
+        .Detalle | .Ayuda => [("arrows", "scroll"), ("esc", "back")],
+        .Orden => if s.propuesta is .Some(p) && p.cuantos() > 0 { [("arrows", "move"), ("enter", "choose"), ("esc", "go back, change nothing")] } else { [("esc", "back")] },
+    }, ancho)
+}
+
+fn Pantalla.dibujar_inicio(s: Pantalla, mut v: tui.View<Novedad>, ancho: u64, alto: u64) {
+    renglon(mut v, if s.consulta == "" {
+        let pregunta: str = match s.menu { .Principal => "What do you want to do?", .Parte => "Where should I look?", .Ordenar => "Which folder should I tidy?" }
+        let pista: str = "   You can also type it: photos, downloads, ~/Documents"
+        [con(.Fuerte, pregunta), con(.Gris, if ancho_de(pregunta) + ancho_de(pista) <= ancho { pista } else { "" })]
+    } else { [con(.Marca, "> "), con(.Fuerte, "${ruta_en(s.consulta, ancho - 4)}▏")] })
+    vacio(mut v)
+    if s.opciones.len() == 0 {
+        renglon(mut v, [con(.Normal, if s.consulta.contains("/") { "I can't find that folder." } else { "Nothing with that name. For a folder, type its path: ~/ or /" })])
+        return
+    }
+    // Los títulos de grupo son renglones que no se eligen.
+    let l: Vec<(Option<u64>, str)> = []
+    let en: u64 = 0
+    let grupo: str = ""
+    for i in 0..s.opciones.len() {
+        let o = s.opciones[i]
+        if o.grupo != grupo {
+            if l.len() > 0 { l.push((.None, "")) }
+            if o.grupo.trim() != "" { l.push((.None, o.grupo.clone())) }
+            grupo = o.grupo.clone()
+        }
+        if i == s.elegida { en = l.len() }
+        l.push((.Some(i), ""))
+    }
+    let caben: u64 = alto - std.num.min(alto, 2)
+    let sobra: bool = l.len() > caben && caben > 1
+    if sobra { caben = caben - 1 }
+    let desde: u64 = desde_donde(en, l.len(), caben)
+    for k in desde..std.num.min(l.len(), desde + caben) {
+        let .Some(i) = l[k].0 else {
+            if l[k].1 == "" { vacio(mut v) } else { renglon(mut v, [con(.Gris, l[k].1)]) }
+            continue
+        }
+        let o = s.opciones[i]
+        let mia: bool = i == s.elegida
+        renglon_en(mut v, opcion(o.titulo, o.nota, mia, ancho), mia)
+        v.on_click(.Clic { cual: i })
+    }
+    if sobra && desde + caben < l.len() { renglon(mut v, [con(.Gris, "more below")]) }
+}
+
+/// Una opción de una lista: el título y, si hay lugar para que se entienda, la aclaración al lado.
+fn opcion(titulo: str, nota: str, mia: bool, ancho: u64) -> Vec<Pedazo> {
+    let t: u64 = if ancho < 64 { ancho - 2 } else { 34 }
+    let r: Vec<Pedazo> = [con(.Marca, if mia { "▌ " } else { "  " }), con(if mia { .Fuerte } else { .Normal }, justo(titulo, t))]
+    if ancho >= 64 { r.push(con(.Gris, "  ${justo(nota, ancho - t - 4)}")) }
+    r
+}
+
+fn Pantalla.dibujar_trabajo(s: Pantalla, mut v: tui.View<Novedad>) {
+    renglon(mut v, [con(.Fuerte, s.haciendo)])
+    vacio(mut v)
+    renglon(mut v, [con(.Normal, contar_avance(s.que, s.hecho, s.total))])
+}
+
+fn Pantalla.dibujar_resultados(s: Pantalla, mut v: tui.View<Novedad>, ancho: u64, alto: u64) {
+    let sobra: u64 = 0
+    for c in s.casos { sobra = sobra + c.libera_todo }
+    let cuantas: str = if s.casos.len() > 0 { "I found ${cuantos(s.casos.len(), "repeated item", "repeated items")}. " } else if s.saque { "Done: nothing repeated is left. " } else { "I found nothing repeated. " }
+    // En una terminal angosta entra una sola frase: la que más sirve.
+    let resumen: Vec<Pedazo> = if ancho < 60 && sobra > 0 { [] } else { [con(.Fuerte, cuantas)] }
+    if sobra > 0 { resumen.push(con(.Marca, "You can get back ${tamano(sobra)}. ")) }
+    resumen.push(con(.Gris, "Looked at ${cuantos(s.mirados, "file", "files")}${if s.ilegibles > 0 { ", ${miles(s.ilegibles)} could not be read" } else { "" }}."))
+    renglon(mut v, resumen)
+    if s.casos.len() == 0 { return }
+    // Si no entran todas, se corren para que se vea la elegida.
+    let nombres: Vec<(Clase, str)> = []
+    let hasta: u64 = 0
+    for c in s.solapas() {
+        let n: u64 = 0
+        for x in s.casos { if c == .Todo || x.clase == c { n = n + 1 } }
+        let nombre: str = match c { .Medios => "Videos and music", .Otros => "Others", _ => c.nombre() }
+        if c == s.solapa { hasta = nombres.len() }
+        nombres.push((c, "${if c == s.solapa { "▌" } else { " " }}${nombre} ${miles(n)}"))
+    }
+    let desde: u64 = hasta
+    let usado: u64 = ancho_de(nombres[hasta].1)
+    while desde > 0 && usado + 2 + ancho_de(nombres[desde - 1].1) <= ancho {
+        desde = desde - 1
+        usado = usado + 2 + ancho_de(nombres[desde].1)
+    }
+    while hasta + 1 < nombres.len() && usado + 2 + ancho_de(nombres[hasta + 1].1) <= ancho {
+        hasta = hasta + 1
+        usado = usado + 2 + ancho_de(nombres[hasta].1)
+    }
+    v.row(.{ width: .Fill, height: .fixed(1), gap: 2 }) { mut v =>
+        for k in desde..hasta + 1 {
+            let (cual, texto): (Clase, str) = nombres[k].clone()
+            v.col(.{ width: .fixed(ancho_de(texto).to_u16()), height: .fixed(1) }) { mut v => renglon(mut v, [con(if cual == s.solapa { .Marca } else { .Gris }, texto)]) }
+            v.on_click(.Solapa { cual })
+        }
+    }
+    renglon(mut v, if s.filtrando || s.filtro != "" { [con(.Marca, "/ "), con(.Fuerte, s.filtro), con(.Fuerte, if s.filtrando { "▏" } else { "" })] }
+        else { [con(.Normal, " ")] })
+    let resto: u64 = alto - std.num.min(alto, 3)
+    let visibles: Vec<u64> = s.visibles()
+    if visibles.len() == 0 {
+        renglon(mut v, [con(.Normal, "Nothing with that name.")])
+        return
+    }
+    if ancho >= 96 {
+        let izquierda: u64 = ancho * 9 / 20
+        v.row(.{ width: .Fill, height: .fixed(resto.to_u16()), gap: 3 }) { mut v =>
+            v.col(.{ width: .fixed(izquierda.to_u16()), height: .Fill }) { mut v => s.dibujar_lista(mut v, visibles, izquierda, resto) }
+            v.col(.{ width: .Fill, height: .Fill }) { mut v => s.dibujar_derecha(mut v, ancho - izquierda - 3, resto) }
+        }
+    } else {
+        // Angosta: la lista arriba y lo elegido abajo.
+        let arriba: u64 = std.num.min(visibles.len() + 2 * s.botones(), resto * 11 / 20)
+        s.dibujar_lista(mut v, visibles, ancho, arriba)
+        vacio(mut v)
+        s.dibujar_derecha(mut v, ancho, resto - std.num.min(resto, arriba + 1))
+    }
+}
+
+fn Pantalla.dibujar_lista(s: Pantalla, mut v: tui.View<Novedad>, visibles: Vec<u64>, ancho: u64, alto: u64) {
+    // El botón queda siempre a la vista; los grupos se corren debajo.
+    let botones: u64 = s.botones()
+    if botones > 0 {
+        let lista: Vec<Sacar> = s.para_limpiar()
+        let peso: str = tamano(peso_de(lista))
+        let que: str = if ancho < 50 { peso } else { "${cuantos(lista.len(), "copy", "copies")}, ${peso}" }
+        let mio: bool = s.fila == 0
+        renglon_en(mut v, [
+            con(.Marca, if mio { "▌ " } else { "  " }), con(if mio { .Marca } else { .Fuerte }, justo(if s.marcadas.len() > 0 { "Clean up what you marked: ${que}" } else { "Clean up everything identical: ${que}" }, ancho - 2)),
+        ], mio)
+        v.on_click(.Clic { cual: 0 })
+        if alto > 4 { vacio(mut v) }
+    }
+    let caben: u64 = alto - std.num.min(alto, if botones == 0 { 0 } else if alto > 4 { 2 } else { 1 })
+    let desde: u64 = desde_donde(s.fila - std.num.min(s.fila, botones), visibles.len(), caben)
+    for k in desde..std.num.min(visibles.len(), desde + caben) {
+        let fila: u64 = k + botones
+        let mia: bool = fila == s.fila
+        let c = s.casos[visibles[k]]
+        let marcada: bool = false
+        for x in c.copias { if s.marcadas.contains_str(x.ruta) { marcada = true } }
+        // Las casillas aparecen recién cuando se marca algo.
+        let casilla: str = if s.marcadas.len() == 0 { "" } else if marcada { "[x] " } else { "[ ] " }
+        let cuantas: str = " ${cuantos(c.eran, "copy", "copies")}"
+        renglon_en(mut v, [
+            con(.Marca, if mia { "▌ " } else { "  " }), con(if marcada { .Fuerte } else { .Gris }, casilla),
+            con(if mia { .Fuerte } else { .Normal }, justo(c.copias[0].nombre, ancho - std.num.min(ancho, 12 + ancho_de(casilla) + ancho_de(cuantas)))),
+            con(.Gris, cuantas), con(if c.libera_todo > 0 { .Normal } else { .Igual }, a_la_derecha(if c.libera_todo > 0 { tamano(c.libera_todo) } else { "-" }, 9)),
+        ], mia)
+        v.on_click(.Clic { cual: fila })
+    }
+}
+
+/// Al costado de la lista: el grupo elegido o, si el cursor está en el botón, lo que se llevaría.
+fn Pantalla.dibujar_derecha(s: Pantalla, mut v: tui.View<Novedad>, ancho: u64, alto: u64) {
+    if s.grupo_elegido() is .Some(i) {
+        s.dibujar_vista_previa(mut v, s.casos[i], ancho, alto)
+        return
+    }
+    let lista: Vec<Sacar> = s.para_limpiar()
+    // Con muy pocos renglones van directamente los nombres.
+    let l: Vec<Vec<Pedazo>> = if alto < 5 { [] } else { en_tramos(if s.marcadas.len() > 0 { "The ones you marked would go to the trash:" } else { "These would go to the trash; an identical one stays:" }, ancho) }
+    if l.len() > 0 { l.push([]) }
+    for x in lista {
+        let peso: str = a_la_derecha(tamano(x.peso), 9)
+        l.push([con(.Normal, justo(ruta_en(corta(x.ruta, s.casa), ancho - std.num.min(ancho, 9)), ancho - std.num.min(ancho, 9))), con(.Gris, peso)])
+    }
+    for k in 0..std.num.min(l.len(), alto) {
+        if k + 1 == alto && l.len() > alto { renglon(mut v, [con(.Gris, "and ${miles(std.num.min(l.len() - k, lista.len()))} more")]) } else if l[k].len() == 0 { vacio(mut v) } else { renglon(mut v, l[k]) }
+    }
+}
+
+fn Pantalla.dibujar_vista_previa(s: Pantalla, mut v: tui.View<Novedad>, c: Caso, ancho: u64, alto: u64) {
+    let l: Vec<Vec<Pedazo>> = []
+    for x in c.copias {
+        l.push([con(tinta_del_papel(x), justo(x.papel(), 8)), con(.Fuerte, ui.tokens.fit(limpio(x.nombre), ancho - std.num.min(ancho, 8), .Middle))])
+        let carpeta: str = corta(std.path.parent(x.ruta) ?? x.ruta, s.casa)
+        let datos: str = "${tamano(x.peso)}, ${x.cuando}"
+        if ancho_de(carpeta) + ancho_de(datos) + 12 <= ancho { l.push([con(.Gris, "        ${limpio(carpeta)}   ${datos}")]) } else {
+            l.push([con(.Gris, "        ${ruta_en(carpeta, ancho - 8)}")])
+            l.push([con(.Gris, "        ${datos}")])
+        }
+        for t in explicado(x, c, ancho, 8) { l.push(t.clone()) }
+    }
+    if c.eran > c.copias.len() && c.eran > MAX_COPIAS { l.push([con(.Gris, "        There are ${c.eran} in all: I compared the first ${MAX_COPIAS}.")]) }
+    for k in 0..std.num.min(l.len(), alto) {
+        if k + 1 == alto && l.len() > alto { renglon(mut v, [con(.Gris, "        enter to see the rest")]) } else { renglon(mut v, l[k]) }
+    }
+}
+
+fn tinta_del_papel(x: Ficha_de_copia) -> Tinta { if x.sobra || x.luz != .Verde { tinta_de(x.luz) } else { .Fuerte } }
+
+/// Por qué sobra o por qué no, en renglones corridos `sangria` lugares.
+fn explicado(x: Ficha_de_copia, c: Caso, ancho: u64, sangria: u64) -> Vec<Vec<Pedazo>> {
+    let r: Vec<Vec<Pedazo>> = []
+    if !x.explicar(c.copias.len()) { return r }
+    let porque: str = "${x.titulo}.${if x.motivos.len() > 0 { " ${con_mayuscula(x.motivos[0])}." } else { "" }}"
+    for l in en_tramos(porque, ancho - std.num.min(ancho, sangria + 2)) {
+        let fila: Vec<Pedazo> = [con(.Normal, " ".repeat(sangria))]
+        for t in l { fila.push(t.clone()) }
+        r.push(fila)
+    }
+    r
+}
+
+/// Un grupo por dentro: las copias, por qué sobra o no cada una, y qué se puede hacer, todo con el mismo cursor.
+fn Pantalla.dibujar_grupo(s: Pantalla, mut v: tui.View<Novedad>, ancho: u64, alto: u64) {
+    if s.caso >= s.casos.len() { return }
+    let c = s.casos[s.caso]
+    let focos: Vec<Foco> = s.focos()
+    // Cada renglón, y a qué se llega con el cursor o con un clic en él.
+    let l: Vec<(Option<u64>, Vec<Pedazo>)> = []
+    let en: u64 = 0
+    let foco: u64 = 0
+    let cuantas: str = "  ${cuantos(c.eran, "copy", "copies")}"
+    l.push((.None, [con(.Fuerte, ui.tokens.fit(limpio(c.copias[0].nombre), ancho - std.num.min(ancho, ancho_de(cuantas)), .Middle)), con(.Gris, cuantas)]))
+    l.push((.None, []))
+    for x in c.copias {
+        let mia: bool = x.sobra && foco == s.foco
+        if mia { en = l.len() }
+        let detalle: str = if ancho < 72 { "" } else { "  ${tamano(x.peso)}, ${x.cuando}" }
+        let lugar: u64 = ancho - std.num.min(ancho, 14 + std.num.max(ancho_de(detalle), if ancho < 72 { 0 } else { 33 }))
+        l.push((if x.sobra { .Some(foco) } else { .None }, [
+            con(.Marca, if mia { "▌ " } else { "  " }), con(if mia { .Fuerte } else { .Normal }, if !x.sobra { "    " } else if s.tildadas.contains_str(x.ruta) { "[x] " } else { "[ ] " }),
+            con(tinta_del_papel(x), justo(x.papel(), 8)), con(if mia { .Fuerte } else { .Normal }, justo(ruta_en(corta(x.ruta, s.casa), lugar), lugar)), con(.Gris, detalle),
+        ]))
+        for t in explicado(x, c, ancho, 14) { l.push((.None, t.clone())) }
+        if x.sobra { foco = foco + 1 }
+    }
+    l.push((.None, []))
+    for k in foco..focos.len() {
+        let mia: bool = k == s.foco
+        if mia { en = l.len() }
+        let (titulo, nota): (str, str) = s.nombre_de(focos[k])
+        l.push((.Some(k), opcion(titulo, nota, mia, ancho)))
+    }
+    let sobra: bool = l.len() > alto && alto > 1
+    let caben: u64 = if sobra { alto - 1 } else { alto }
+    let desde: u64 = desde_donde(en, l.len(), caben)
+    for k in desde..std.num.min(l.len(), desde + caben) {
+        if l[k].1.len() == 0 { vacio(mut v) } else { renglon_en(mut v, l[k].1, k == en) }
+        if l[k].0 is .Some(cual) { v.on_click(.Clic { cual }) }
+    }
+    if sobra && desde + caben < l.len() { renglon(mut v, [con(.Gris, "more below")]) }
+}
+
+/// Cómo se llama cada acción del grupo, y su aclaración.
+fn Pantalla.nombre_de(s: Pantalla, f: Foco) -> (str, str) {
+    let c = s.casos[s.caso]
+    match f {
+        .Copia { .. } => ("", ""),
+        .Papelera => {
+            let n: u64 = 0
+            let peso: u64 = 0
+            for x in c.copias { if s.tildadas.contains_str(x.ruta) {
+                n = n + 1
+                peso = peso + x.peso
+            } }
+            if n == 0 { ("Send to the trash", "first tick which one above") } else { ("Send ${cuantos(n, "copy", "copies")} to the trash", "frees ${tamano(peso)}") }
+        },
+        .Cambios => ("See what differs between them", if c.clase == .Carpetas { "file by file" } else { "in detail" }),
+        .Informe => ("See the report in the browser", "with the full drawing"),
+        .Carpeta => {
+            let ruta: str = c.copias[s.copia_a_abrir()].ruta.clone()
+            ("Open its folder", limpio(corta(if c.clase == .Carpetas { ruta } else { std.path.parent(ruta) ?? ruta }, s.casa)))
+        },
+        .Volver => ("Back", "without touching anything"),
+    }
+}
+
+/// Lo que se lee en "Ayuda". Las órdenes escritas están en `linaje --ayuda`.
+const AYUDA: str = "\u{1b}[1mHow to use it\u{1b}[0m
+  1. You choose where to look. Linaje only looks: it touches nothing.
+  2. It shows what is repeated and how much space you can get back.
+  3. You choose what to clean up. It goes to the trash, so you can get it back.
+
+  The arrows, enter and esc are enough. The mouse works too.
+
+\u{1b}[1mWhat each word means\u{1b}[0m
+  \u{1b}[1mKeep\u{1b}[0m     is the copy to keep. In \u{1b}[1;33myellow\u{1b}[0m, it has something that is nowhere else.
+  Extra    what it has is in another copy. If it holds an old version, you are told.
+  \u{1b}[33mCheck\u{1b}[0m    looks like an old version, but it is not certain. Open it before deciding.
+
+\u{1b}[1mShortcuts, if you like them\u{1b}[0m
+  space    marks several groups to clean them up together
+  p        sends what is chosen to the trash
+  o        opens the folder
+  v        opens the report in the browser
+  /        searches the results by name
+
+Everything can also be asked for by typing a command, without opening this screen: linaje --help
+"
+
+fn dibujar_texto(mut v: tui.View<Novedad>, texto: str, ancho: u64, alto: u64, corrido: u64) {
+    let l: Vec<Vec<Pedazo>> = en_tramos(texto, ancho)
+    let desde: u64 = std.num.min(corrido, l.len() - std.num.min(l.len(), alto))
+    for k in desde..std.num.min(l.len(), desde + alto) {
+        if k + 1 == desde + alto && k + 1 < l.len() { renglon(mut v, [con(.Gris, "more below")]) }
+        else if l[k].len() == 0 { vacio(mut v) } else { renglon(mut v, l[k]) }
+    }
+}
+
+fn Pantalla.dibujar_orden(s: Pantalla, mut v: tui.View<Novedad>, ancho: u64, alto: u64) {
+    let .Some(p) = s.propuesta else { return }
+    let texto: str = contar_propuesta(p, Pintor { si: true }, s.casa)
+    if p.cuantos() == 0 {
+        dibujar_texto(mut v, texto, ancho, alto, s.corrido)
+        return
+    }
+    texto.push("\n  Your existing folders stay as they are, no file is overwritten, and it can be undone.\n")
+    let arriba: u64 = alto - std.num.min(alto, 2)
+    v.col(.{ width: .Fill, height: .fixed(arriba.to_u16()) }) { mut v => dibujar_texto(mut v, texto, ancho, arriba, s.corrido) }
+    vacio(mut v)
+    dos_botones(mut v, "Tidy ${cuantos(p.cuantos(), "file", "files")}", "No, leave everything as it is", s.en_ordenar)
+}
+
+/// Dos botones al lado: se pasa de uno a otro con las flechas, y andan con el mouse.
+fn dos_botones(mut v: tui.View<Novedad>, si: str, no: str, en_si: bool) {
+    v.row(.{ width: .Fill, height: .fixed(1), gap: 4 }) { mut v =>
+        for (texto, cual) in [(si.clone(), true), (no.clone(), false)] {
+            let mio: bool = cual == en_si
+            v.col(.{ width: .fixed((ancho_de(texto) + 2).to_u16()), height: .fixed(1) }) { mut v =>
+                renglon(mut v, [con(.Marca, if mio { "▌ " } else { "  " }), con(if mio { .Marca } else { .Normal }, texto)])
+            }
+            v.on_click(.Boton { si: cual })
+        }
+    }
+}
+
+fn dibujar_cartel(c: Cartel, mut v: tui.View<Novedad>, ancho: u64) {
+    let adentro: u64 = ancho_de(c.titulo)
+    for l in c.lineas { adentro = std.num.max(adentro, ancho_de(limpio(l))) }
+    adentro = std.num.min(std.num.max(adentro, 30), ancho - std.num.min(ancho, 6))
+    v.overlay("cartel", .{ width: .fixed((adentro + 6).to_u16()), height: .Hug, border: .Rounded, border_color: color_de(.Marca, pocos_colores(v.theme().depth)), padding: .xy(2, 1) }) { mut v =>
+        renglon(mut v, [con(.Fuerte, justo(c.titulo, adentro))])
+        vacio(mut v)
+        for l in c.lineas { for r in en_tramos(limpio(l), adentro) { if r.len() == 0 { vacio(mut v) } else { renglon(mut v, r) } } }
+        vacio(mut v)
+        if c.si is .Some(_) { dos_botones(mut v, c.boton, "No", c.en_si) } else {
+            renglon(mut v, [con(.Marca, "▌ ${c.boton}")])
+            v.on_click(.Boton { si: false })
+        }
+    }
+}

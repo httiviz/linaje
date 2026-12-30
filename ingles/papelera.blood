@@ -1,0 +1,240 @@
+// Generado por herramientas/generar.py a partir de ../papelera.blood. No editar acá.
+namespace linaje_en
+
+// Mandar a la papelera es cambiar de lugar: nada de lo que hay acá borra algo para siempre.
+
+/// Por qué algo no se puede mandar a la papelera, o "" si se puede.
+pub fn por_que_no_mover(ruta: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let s = std.sys.Fs.lstat(ruta) catch { std.sys.IoError { .. } => { return "it is gone" } }
+    if s.kind == .Symlink { return "it is a link to another place" }
+    if s.kind == .Other { return "it is not a file or a folder" }
+    if s.kind == .File { return "" }
+    let c: str = casa()
+    if es_personal(ruta) || es_conocida(ruta) || madre_de(ruta) == "" || (c != "" && adentro(c, ruta)) { return "it is one of your main folders" }
+    // Un disco montado se vería como una carpeta más.
+    let madre = std.sys.Fs.lstat(madre_de(ruta)) catch { std.sys.IoError { .. } => { return "I can't see where it is" } }
+    if madre.dev != s.dev { return "it is a disk, not a folder" }
+    let aca: str = a_barras(std.path.resolve(".") ?? "")
+    if aca != "" && adentro(aca, ruta) { return "you are standing inside it" }
+    let yo: str = a_barras(std.sys.Process.self_path() ?? "")
+    if yo != "" && adentro(yo, ruta) { return "this program lives there" }
+    ""
+}
+
+/// Manda algo a la papelera del sistema y lo anota. Si no se puede, no lo toca.
+pub fn a_la_papelera(ruta: str, tanda: i64) -> Result<(), str>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, sistema.Nativo }
+{
+    let no: str = por_que_no_mover(ruta)
+    if no != "" { return .Err(no) }
+    match std.os.target() {
+        .Windows => papelera_de_windows(ruta, tanda),
+        .MacOs => papelera_de_mac(ruta, tanda),
+        _ => papelera_de_linux(ruta, tanda),
+    }
+}
+
+/// La papelera que usan los escritorios de Linux: el archivo en `files` y de dónde vino en `info`.
+fn papelera_de_linux(ruta: str, tanda: i64) -> Result<(), str> needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    let s = std.sys.Fs.lstat(ruta) catch { std.sys.IoError { .. } => { return .Err("it is gone") } }
+    let datos: str = carpeta_de_variable("XDG_DATA_HOME", "${casa()}/.local/share")
+    let papelera: str = "${datos}/Trash"
+    // El camino que se anota: completo en la papelera personal, desde la raíz del disco en la de otro disco.
+    let origen: str = ruta.clone()
+    if disco_de(datos) != .Some(s.dev) {
+        let raiz: str = raiz_del_disco(ruta, s.dev)
+        let usuario: str = mi_numero()
+        if usuario == "" { return .Err("it is on another disk and I don't know which trash to use") }
+        papelera = pegar(raiz, ".Trash-${usuario}")
+        if !es_de_fiar(papelera, raiz) { return .Err("the trash folder on that drive isn't yours") }
+        origen = ruta[(if raiz == "/" { 1 } else { raiz.len() + 1 })..ruta.len()].clone()
+    }
+    try {
+        for c in [papelera.clone(), "${papelera}/files", "${papelera}/info"] { crear_privada(c)? }
+    } catch { std.sys.IoError { .. } => { return .Err("that disk has no trash") } }
+    let nombre: str = std.path.file_name(ruta) ?? "file"
+    let fecha: str = ahora_escrito()
+    for n in 1..10000u64 {
+        let libre: str = if n == 1 { nombre.clone() } else { con_numero(nombre, n) }
+        let info: str = "${papelera}/info/${libre}.trashinfo"
+        let destino: str = "${papelera}/files/${libre}"
+        if (std.sys.Fs.exists(destino) ?? true) || (std.sys.Fs.exists(info) ?? true) { continue }
+        try {
+            let fd: std.os.Fd = std.sys.Fs.open(info, .CreateNew)?
+            defer std.sys.Fs.close_quiet(move fd)
+            std.sys.Fs.write_all(fd, "[Trash Info]\nPath=${para_trashinfo(origen)}\nDeletionDate=${fecha}\n")?
+        } catch { std.sys.IoError { kind, .. } => {
+            if kind == .Exists { continue }
+            return .Err("I can't write to the trash")
+        } }
+        try { anotar(Movimiento { tanda, que: "papelera", de: ruta.clone(), a: destino.clone() })? } catch { std.sys.IoError { .. } => {
+            olvidar_en_papelera(destino)
+            return .Err("I could not write it down to be able to undo it")
+        } }
+        match mover(ruta, destino) {
+            .Ok(_) => { return .Ok(()) },
+            .Err(e) => {
+                olvidar_en_papelera(destino)
+                anular(tanda, ruta, destino)
+                return .Err(e.clone())
+            },
+        }
+    }
+    .Err("the trash is full of things with that name")
+}
+
+/// En un disco que usan varios, otra persona pudo dejar preparada "tu" papelera para quedarse con lo que tires:
+/// un enlace a otro lado, o una carpeta donde todos pueden escribir en un disco donde no.
+fn es_de_fiar(papelera: str, raiz: str) -> bool needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(papelera) ?? true) { return true }
+    let s = std.sys.Fs.lstat(papelera) catch { std.sys.IoError { .. } => { return false } }
+    let r = std.sys.Fs.lstat(raiz) catch { std.sys.IoError { .. } => { return false } }
+    // 18 es permiso de escritura para el grupo y para los demás; 512, que en la carpeta cada uno borra solo lo suyo.
+    s.kind == .Dir && (s.mode & 18 == 0 || (r.mode & 18 != 0 && r.mode & 512 == 0))
+}
+
+/// Saca la ficha de algo que ya no está en la papelera.
+fn olvidar_en_papelera(destino: str) needs { std.sys.Fs } {
+    if std.os.target() is .Windows {
+        let ficha: str = sistema.ficha_de_dato(destino)
+        if ficha != "" { try { std.sys.Fs.remove(ficha)? } catch { std.sys.IoError { .. } => () } }
+        return
+    }
+    let nombre: str = std.path.file_name(destino) ?? ""
+    let files: str = std.path.parent(destino) ?? ""
+    if nombre == "" || !files.ends_with("/files") { return }
+    let info: str = "${files[0..files.len() - 5]}info/${nombre}.trashinfo"
+    try { std.sys.Fs.remove(info)? } catch { std.sys.IoError { .. } => () }
+}
+
+fn disco_de(p: str) -> Option<u64> needs { std.sys.Fs } {
+    // Puede ser un enlace a otro disco: cuenta a dónde lleva.
+    let donde: str = std.path.resolve(p) ?? p.clone()
+    while donde != "" {
+        let s = std.sys.Fs.stat(donde) catch { std.sys.IoError { .. } => {
+            let arriba: str = std.path.parent(donde) ?? ""
+            if arriba == donde { return .None }
+            donde = arriba
+            continue
+        } }
+        return .Some(s.dev)
+    }
+    .None
+}
+
+fn raiz_del_disco(ruta: str, dev: u64) -> str needs { std.sys.Fs } {
+    let r: str = ruta.clone()
+    while r != "/" {
+        let arriba: str = std.path.parent(r) ?? "/"
+        if arriba == "" { arriba = "/" }
+        let s = std.sys.Fs.stat(arriba) catch { std.sys.IoError { .. } => { return r } }
+        if s.dev != dev { return r }
+        r = arriba
+    }
+    r
+}
+
+/// El número de usuario, que es como se llama su papelera en cada disco.
+fn mi_numero() -> str needs { std.sys.Fs } {
+    let t: str = std.sys.Fs.read_text("/proc/self/status") catch { _ => "" }
+    for l in t.lines() {
+        if !l.starts_with("Uid:") { continue }
+        let p: Vec<str> = [x.clone() for x in l.split_whitespace()]
+        return if p.len() > 1 { p[1].clone() } else { "" }
+    }
+    ""
+}
+
+/// "informe.pdf" con 2 es "informe (2).pdf".
+pub fn con_numero(nombre: str, n: u64) -> str {
+    let punto: u64 = nombre.rfind(".") ?? nombre.len()
+    if punto == 0 { return "${nombre} (${n})" }
+    "${nombre[0..punto]} (${n})${nombre[punto..nombre.len()]}"
+}
+
+/// Los nombres van con `%` y su número en todo lo que no sea letra simple, número o parte de una ruta.
+pub fn para_trashinfo(ruta: str) -> str {
+    let r: str = ""
+    let hexa: str = "0123456789ABCDEF"
+    for i in 0..ruta.len() {
+        let b: u8 = ruta.byte(i)
+        if std.text.is_ascii_alpha(b) || (b >= 48 && b <= 57) || b == 45 || b == 46 || b == 47 || b == 95 || b == 126 { r.push_byte(b) } else {
+            r.push("%")
+            r.push_byte(hexa.byte((b / 16).to_u64()))
+            r.push_byte(hexa.byte((b % 16).to_u64()))
+        }
+    }
+    r
+}
+
+fn dos(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
+
+/// La hora de acá, como la escriben las papeleras: 2026-12-29T18:30:05.
+fn ahora_escrito() -> str needs { std.sys.Clock } {
+    let t: std.time.Timestamp = std.sys.Clock.wall()
+    let d = std.time.local(t) catch { std.sys.IoError { .. } => std.time.at_offset(t, 0) }
+    "${d.date.year}-${dos(d.date.month.to_u64())}-${dos(d.date.day.to_u64())}T${dos(d.time.hour.to_u64())}:${dos(d.time.minute.to_u64())}:${dos(d.time.second.to_u64())}"
+}
+
+/// Corre un programa del sistema y mira si de verdad el archivo dejó de estar.
+fn con_programa(ruta: str, tanda: i64, move c: std.sys.Command) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    c.timeout_ns = 120000000000
+    try { anotar(Movimiento { tanda, que: "papelera", de: ruta.clone(), a: "" })? } catch { std.sys.IoError { .. } => { return .Err("I could not write it down") } }
+    let salio: bool = try { std.sys.Process.run_status(c)?.status == std.sys.Exit.Code { code: 0u8 } } catch { std.sys.IoError { .. } => false }
+    if salio && !(std.sys.Fs.exists(ruta) ?? true) { return .Ok(()) }
+    // Si ya no está, algo pasó con él: que quede anotado.
+    if std.sys.Fs.exists(ruta) ?? false { anular(tanda, ruta, "") }
+    .Err("the system refused to send it to the trash")
+}
+
+fn papelera_de_mac(ruta: str, tanda: i64) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let c: std.sys.Command = std.sys.command("/usr/bin/trash")
+    c.args.push(ruta.clone())
+    if !(std.sys.Fs.exists("/usr/bin/trash") ?? false) {
+        // Antes de macOS 15 hay que pedírselo al Finder. La ruta va como dato, no como parte de la orden.
+        c = std.sys.command("/usr/bin/osascript")
+        for a in ["-e", "on run argv", "-e", "tell application \"Finder\" to delete (POSIX file (item 1 of argv) as alias)", "-e", "end run"] { c.args.push(a.clone()) }
+        c.args.push(ruta.clone())
+    }
+    con_programa(ruta, tanda, move c)
+}
+
+/// En Mac la papelera no deja mirar dónde guardó cada cosa: se recupera desde ahí.
+pub fn papelera_se_deshace() -> bool { !(std.os.target() is .MacOs) }
+
+/// Lo que pesa algo, con todo lo de adentro si es una carpeta.
+fn peso_total(ruta: str) -> u64 needs { std.sys.Fs } {
+    let s = std.sys.Fs.lstat(ruta) catch { std.sys.IoError { .. } => { return 0 } }
+    if s.kind != .Dir { return s.len }
+    let total: u64 = 0
+    let faltan: Vec<str> = [ruta.clone()]
+    while faltan.len() > 0 {
+        let d: str = faltan.pop() ?? break
+        for e in std.sys.Fs.list(d) catch { std.sys.IoError { .. } => [] } {
+            let p: str = pegar(d, e.name)
+            let x = std.sys.Fs.lstat(p) catch { std.sys.IoError { .. } => { continue } }
+            if x.kind == .Dir { faltan.push(p) } else { total = total + x.len }
+        }
+    }
+    total
+}
+
+fn papelera_de_windows(ruta: str, tanda: i64) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, sistema.Nativo } {
+    match sistema.cabe_en_la_papelera(ruta, peso_total(ruta)) {
+        .Cabe => (),
+        .NoTiene => { return .Err("that drive has no recycle bin, so it would be deleted for good") },
+        .NoEntra => { return .Err("it doesn't fit in the recycle bin, so it would be deleted for good") },
+    }
+    let antes: Set<str> = sistema.fichas(ruta)
+    try { anotar(Movimiento { tanda, que: "papelera", de: ruta.clone(), a: "" })? } catch { std.sys.IoError { .. } => { return .Err("I could not write it down to be able to undo it") } }
+    let salio: bool = sistema.tirar(ruta)
+    if std.sys.Fs.exists(ruta) ?? true {
+        anular(tanda, ruta, "")
+        return .Err("Windows refused to recycle it: another program may have it open")
+    }
+    if !salio { return .Err("Windows reported a problem: check the recycle bin") }
+    // Con el lugar exacto se puede deshacer desde acá; si no se encuentra, queda la papelera de siempre.
+    let quedo: str = sistema.donde_quedo(ruta, antes)
+    if quedo != "" { try { anotar(Movimiento { tanda, que: "papelera", de: ruta.clone(), a: quedo })? } catch { std.sys.IoError { .. } => () } }
+    .Ok(())
+}

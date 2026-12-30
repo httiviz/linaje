@@ -1,0 +1,266 @@
+{
+ "docs": {
+  "sueltos": true,
+  "copias": [
+   {
+    "nombre": "apuntes.txt",
+    "vida": 1795143600,
+    "congelada": false,
+    "nivel": "viejas",
+    "titulo": "Parece una versión vieja: antes de borrarlo, mirá el renglón que falta en informe.docx",
+    "motivos": [
+     "por la fecha parece más viejo que informe.docx; 1 renglón no está allá"
+    ]
+   },
+   {
+    "nombre": "informe.docx",
+    "vida": 1796000000,
+    "congelada": false,
+    "nivel": "viejas",
+    "titulo": "Podés borrarlo si te quedás con informe FINAL.docx y no querés versiones viejas",
+    "motivos": [
+     "versión vieja de informe FINAL.docx; todo lo que dice sigue allá"
+    ]
+   },
+   {
+    "nombre": "informe FINAL.docx",
+    "vida": 1796300000,
+    "congelada": false,
+    "nivel": "viejas",
+    "titulo": "Parece una versión vieja: antes de borrarlo, mirá el renglón que falta en informe final v2 (1).docx",
+    "motivos": [
+     "por la fecha parece más viejo que informe final v2 (1).docx; 1 renglón no está allá"
+    ]
+   },
+   {
+    "nombre": "informe final v2 (1).docx",
+    "vida": 1796900000,
+    "congelada": false,
+    "nivel": "unica",
+    "titulo": "No lo borres todavía",
+    "motivos": [
+     "más nuevo que informe FINAL.docx; 3 renglones no están allá"
+    ]
+   },
+   {
+    "nombre": "informe FINAL.pdf",
+    "vida": 1796300000,
+    "congelada": false,
+    "nivel": "viejas",
+    "titulo": "Podés borrarlo si te quedás con informe FINAL.docx",
+    "motivos": [
+     "dice lo mismo que informe FINAL.docx, que además se puede editar"
+    ]
+   }
+  ],
+  "filas": [
+   {
+    "r": "Informe del robot de la escuela",
+    "e": "11111"
+   },
+   {
+    "r": "El robot junta anillos y los apila.",
+    "e": "11111"
+   },
+   {
+    "r": "La pinza se mueve con dos motores de 11 W.",
+    "e": "11111"
+   },
+   {
+    "r": "El autónomo suma 14 puntos en promedio.",
+    "e": "01101"
+   },
+   {
+    "r": "El autónomo suma 9 puntos en promedio.",
+    "e": "40000"
+   },
+   {
+    "r": "El autónomo suma 22 puntos en promedio.",
+    "e": "00040"
+   },
+   {
+    "r": "Probamos en la cancha del colegio los martes.",
+    "e": "01111"
+   },
+   {
+    "r": "El chasis usa cuatro ruedas omnidireccionales.",
+    "e": "01111"
+   },
+   {
+    "r": "La torre se rompió dos veces y la reforzamos.",
+    "e": "00111"
+   },
+   {
+    "r": "Falta mejorar el agarre de los anillos.",
+    "e": "00111"
+   },
+   {
+    "r": "En diciembre ganamos un premio.",
+    "e": "00040"
+   },
+   {
+    "r": "El próximo torneo es en marzo.",
+    "e": "00040"
+   }
+  ],
+  "ramas": [
+   {
+    "copias": [
+     0
+    ],
+    "padre": -1,
+    "fecha": 1795143600,
+    "seguro": true
+   },
+   {
+    "copias": [
+     1
+    ],
+    "padre": 0,
+    "fecha": 1796000000,
+    "seguro": false
+   },
+   {
+    "copias": [
+     2
+    ],
+    "padre": 1,
+    "fecha": 1796300000,
+    "seguro": false
+   },
+   {
+    "copias": [
+     3
+    ],
+    "padre": 2,
+    "fecha": 1796900000,
+    "seguro": false
+   },
+   {
+    "copias": [
+     4
+    ],
+    "padre": 2,
+    "fecha": 1796300000,
+    "seguro": false
+   }
+  ],
+  "plan": [
+   "Por las fechas alcanzaría con informe final v2 (1).docx, pero mirá antes lo que ahí falta."
+  ]
+ },
+ "web": {
+  "copias": [
+   {
+    "nombre": "web marzo"
+   },
+   {
+    "nombre": "web respaldo"
+   },
+   {
+    "nombre": "web copia"
+   },
+   {
+    "nombre": "web"
+   }
+  ],
+  "filas": [
+   {
+    "e": "1111"
+   },
+   {
+    "e": "1111"
+   },
+   {
+    "e": "0111"
+   },
+   {
+    "e": "1111"
+   },
+   {
+    "e": "3341"
+   },
+   {
+    "e": "1111"
+   },
+   {
+    "e": "0011"
+   },
+   {
+    "e": "1114"
+   },
+   {
+    "e": "1111"
+   },
+   {
+    "e": "3314"
+   },
+   {
+    "e": "0111"
+   },
+   {
+    "e": "1111"
+   },
+   {
+    "e": "1111"
+   },
+   {
+    "e": "0040"
+   },
+   {
+    "e": "3111"
+   },
+   {
+    "e": "1111"
+   },
+   {
+    "e": "0011"
+   },
+   {
+    "e": "1111"
+   },
+   {
+    "e": "3334"
+   },
+   {
+    "e": "0111"
+   },
+   {
+    "e": "1111"
+   },
+   {
+    "e": "0004"
+   },
+   {
+    "e": "1111"
+   },
+   {
+    "e": "0111"
+   },
+   {
+    "e": "3411"
+   },
+   {
+    "e": "1111"
+   },
+   {
+    "e": "1111"
+   },
+   {
+    "e": "0011"
+   },
+   {
+    "e": "3311"
+   },
+   {
+    "e": "1111"
+   },
+   {
+    "e": "0004"
+   },
+   {
+    "e": "1111"
+   }
+  ]
+ }
+}

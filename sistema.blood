@@ -1,0 +1,196 @@
+namespace sistema
+
+// Lo que hay que pedirle directamente a Windows o a macOS porque Blood no lo trae.
+// Acá no va ningún texto para mostrar: el programa en español y el que está en inglés usan lo mismo.
+
+/// Lo que recibe `SHFileOperationW`.
+@derive(Copy)
+@repr(C)
+pub struct Operacion { ventana: u64, que: u32, de: u64, a: u64, banderas: u16, cortada: i32, nombres: u64, titulo: u64 }
+
+/// El `struct stat` de macOS en procesadores ARM, visto como números.
+@derive(Copy)
+@repr(C)
+pub struct EstadoMac { numeros: [u64; 18] }
+
+pub shareable extern service Nativo {
+    @target(os: "windows")
+    priv fn atributos(@ptr ruta: [u16]) -> u32 = "GetFileAttributesW";
+    /// Copia un texto y devuelve la dirección de la copia, que es lo que hace falta para armar una `Operacion`.
+    @target(os: "windows")
+    priv fn copiar(@ptr mut a: [u16], @ptr de: [u16], n: i32) -> u64 = "lstrcpynW";
+    @target(os: "windows")
+    priv fn raiz_de_disco(@ptr ruta: [u16], @ptr mut raiz: [u16], n: u32) -> i32 = "GetVolumePathNameW";
+    @target(os: "windows")
+    priv fn nombre_de_disco(@ptr raiz: [u16], @ptr mut nombre: [u16], n: u32) -> i32 = "GetVolumeNameForVolumeMountPointW";
+    @target(os: "windows")
+    priv fn clase_de_disco(@ptr raiz: [u16]) -> u32 = "GetDriveTypeW";
+    @target(os: "windows")
+    priv fn espacio(@ptr raiz: [u16], mut libre: u64, mut total: u64, mut libre_total: u64) -> i32 = "GetDiskFreeSpaceExW";
+    @target(os: "windows")
+    priv fn registro(clave: u64, @ptr carpeta: [u16], @ptr nombre: [u16], pide: u32, mut tipo: u32, mut dato: u32, mut largo: u32) -> i32 = "RegGetValueW";
+    @target(os: "windows")
+    priv fn operar(mut o: Operacion) -> i32 = "SHFileOperationW";
+    @target(os: "macos")
+    priv fn estado(@ptr ruta: [u8], mut e: EstadoMac) -> i32 = "lstat";
+}
+
+fn ancho(s: str) -> Vec<u16> { std.sys.utf8_to_utf16_nul(s) }
+
+/// Hasta el primer cero. "" si no es un texto que se entienda.
+fn angosto(v: Vec<u16>) -> str { std.sys.utf16_to_utf8(v) catch { std.sys.Utf16Invalid { .. } => "" } }
+
+/// Las rutas van con `/` adentro de Linaje; a Windows se le piden con `\`.
+fn con_barras_de_windows(ruta: str) -> str { ruta.replace("/", "\\") }
+
+// ---------- Lo que está solo en la nube ----------
+
+/// OneDrive, Dropbox e iCloud muestran archivos que en realidad no están en el disco: leerlos los baja de internet.
+pub fn en_la_nube(ruta: str) -> bool needs { Nativo } {
+    if std.os.target() is .Windows {
+        // Más allá de este largo, Windows pide las rutas con un prefijo.
+        let r: str = con_barras_de_windows(ruta)
+        let a: u32 = Nativo.atributos(ancho(if r.len() > 240 && !r.starts_with("\\\\") { "\\\\?\\$r" } else { r }))
+        // Sin conexión, se baja al abrirlo, se baja al leerlo.
+        return a != 0xFFFFFFFF && a & (0x1000 | 0x40000 | 0x400000) != 0
+    }
+    if std.os.target() is .MacOs {
+        let e = EstadoMac { numeros: [0u64; 18] }
+        let b: Vec<u8> = std.bytes.of_str(ruta)
+        b.push(0)
+        if Nativo.estado(b, mut e) != 0 { return false }
+        // Las banderas del archivo son la segunda mitad de este número; esta dice que el contenido no está.
+        return (e.numeros[14] >> 32) & 0x40000000 != 0
+    }
+    false
+}
+
+/// El disco de siempre, salvo que lo que está solo en la nube no figura como un archivo que se pueda leer.
+pub layer Disco: std.sys.Fs needs { std.sys.Fs, Nativo } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        let s: std.sys.Stat = std.sys.Fs.stat(path)?
+        if s.kind == .File && s.len > 0 && en_la_nube(path) { std.sys.Stat { kind: .Other, ..s } } else { s }
+    }
+    ..
+}
+
+// ---------- La papelera de Windows ----------
+
+@derive(Copy, Eq, Show)
+pub enum Tacho { Cabe, NoTiene, NoEntra }
+
+const DE_ESTA_PERSONA: u64 = 0x80000001
+const DE_TODA_LA_COMPUTADORA: u64 = 0x80000002
+
+/// Un número del registro de Windows.
+fn numero(clave: u64, carpeta: str, nombre: str) -> Option<u32> needs { Nativo } {
+    if !(std.os.target() is .Windows) { return .None }
+    let tipo: u32 = 0
+    let dato: u32 = 0
+    let largo: u32 = 4
+    // 0x10: solo si es un número de 32 bits.
+    if Nativo.registro(clave, ancho(carpeta), ancho(nombre), 0x10, mut tipo, mut dato, mut largo) == 0 { .Some(dato) } else { .None }
+}
+
+/// `C:\` para algo que está en C. Vacía si no se sabe.
+fn raiz_de(ruta: str) -> Vec<u16> needs { Nativo } {
+    let raiz: Vec<u16> = Vec.filled(1024, 0u16)
+    if std.os.target() is .Windows { if Nativo.raiz_de_disco(ancho(con_barras_de_windows(ruta)), mut raiz, 1024) != 0 { return raiz } }
+    []
+}
+
+/// ¿Iría de verdad a la papelera? En un pendrive, en la red, con la papelera apagada o si es más grande que ella,
+/// Windows acepta el pedido y borra para siempre, sin avisar.
+pub fn cabe_en_la_papelera(ruta: str, peso: u64) -> Tacho needs { Nativo } {
+    if !(std.os.target() is .Windows) { return .Cabe }
+    let raiz: Vec<u16> = raiz_de(ruta)
+    // 3 es un disco fijo; los pendrives son 2 y la red 4.
+    if raiz.len() == 0 || Nativo.clase_de_disco(raiz) != 3 { return .NoTiene }
+    // Una letra inventada con `subst` no tiene nombre de disco, ni papelera.
+    let nombre: Vec<u16> = Vec.filled(64, 0u16)
+    if Nativo.nombre_de_disco(raiz, mut nombre, 64) == 0 { return .NoTiene }
+    let n: str = angosto(nombre)
+    let desde: u64 = n.find("{") ?? n.len()
+    let hasta: u64 = n.find("}") ?? 0
+    if desde >= hasta { return .NoTiene }
+    let carpeta: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\BitBucket\\Volume\\${n[desde..hasta + 1]}"
+    if numero(DE_ESTA_PERSONA, carpeta, "NukeOnDelete") == .Some(1) { return .NoTiene }
+    for clave in [DE_ESTA_PERSONA, DE_TODA_LA_COMPUTADORA] {
+        if numero(clave, "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer", "NoRecycleFiles") == .Some(1) { return .NoTiene }
+    }
+    let libre: u64 = 0
+    let total: u64 = 0
+    let libre_total: u64 = 0
+    let _ = Nativo.espacio(raiz, mut libre, mut total, mut libre_total)
+    // Lo que se eligió en las propiedades de la papelera. Si nadie eligió nada, Windows reserva cerca de un veinteavo del disco.
+    let tope: u64 = if numero(DE_ESTA_PERSONA, carpeta, "MaxCapacity") is .Some(m) { m.to_u64() * 1048576 } else { total / 20 }
+    if peso < tope { .Cabe } else { .NoEntra }
+}
+
+fn guardar(_v: Vec<u16>) { () }
+
+/// Le pide a Windows que lo mande a la papelera. Antes hay que saber que cabe.
+pub fn tirar(ruta: str) -> bool needs { Nativo } {
+    if !(std.os.target() is .Windows) { return false }
+    let r: Vec<u16> = ancho(con_barras_de_windows(ruta))
+    // Es una lista de rutas: termina con un cero más.
+    let lista: Vec<u16> = Vec.filled(r.len() + 1, 0u16)
+    let de: u64 = Nativo.copiar(mut lista, r, r.len().to_i32())
+    defer guardar(lista)
+    // 3 es borrar. Las banderas: a la papelera, sin ventanas ni preguntas, sin arrastrar la carpeta que acompaña a una página
+    // guardada, y si a pesar de todo lo fuera a borrar para siempre, que pregunte.
+    let o = Operacion { ventana: 0, que: 3, de, a: 0, banderas: 0x40 | 0x4 | 0x10 | 0x400 | 0x2000 | 0x4000, cortada: 0, nombres: 0, titulo: 0 }
+    Nativo.operar(mut o) == 0 && o.cortada == 0
+}
+
+/// La ruta de donde vino algo, según su ficha en la papelera de Windows. "" si no es una ficha.
+pub fn origen_de_ficha(d: [u8]) -> str {
+    if d.len() < 28 || d[0] == 0 || d[0] > 2 { return "" }
+    let i: u64 = if d[0] == 2 { 28 } else { 24 }
+    let v: Vec<u16> = []
+    while i + 1 < d.len() {
+        let x: u16 = d[i].to_u16() + d[i + 1].to_u16() * 256
+        if x == 0 { break }
+        v.push(x)
+        i = i + 2
+    }
+    v.push(0)
+    angosto(v).replace("\\", "/")
+}
+
+/// Las fichas que hay ahora en la papelera del disco donde está `ruta`.
+pub fn fichas(ruta: str) -> Set<str> needs { std.sys.Fs, Nativo } {
+    let r: Set<str> = Set.new()
+    let raiz: str = angosto(raiz_de(ruta)).replace("\\", "/")
+    if raiz == "" { return r }
+    // Hay una carpeta por persona, y solo se puede mirar la propia.
+    let papelera: str = "${raiz}$$Recycle.Bin"
+    for d in std.sys.Fs.list(papelera) catch { std.sys.IoError { .. } => [] } {
+        for e in std.sys.Fs.list("$papelera/${d.name}") catch { std.sys.IoError { .. } => [] } {
+            if e.name.starts_with("$$I") { let _ = r.insert("$papelera/${d.name}/${e.name}") }
+        }
+    }
+    r
+}
+
+/// Dónde guardó la papelera lo que estaba en `ruta`, mirando las fichas que antes no estaban. "" si no se encuentra.
+pub fn donde_quedo(ruta: str, antes: Set<str>) -> str needs { std.sys.Fs, Nativo } {
+    let busco: str = std.text.lower(ruta)
+    for f in fichas(ruta).items_view() {
+        if antes.contains_str(f) { continue }
+        let d: Vec<u8> = std.sys.Fs.read(f) catch { std.sys.IoError { .. } => { continue } }
+        if std.text.lower(origen_de_ficha(d.view_of())) != busco { continue }
+        let datos: str = dato_de_ficha(f)
+        if std.sys.Fs.exists(datos) ?? false { return datos }
+    }
+    ""
+}
+
+/// `$IABC.txt` es la ficha y `$RABC.txt` lo que se tiró.
+pub fn dato_de_ficha(ficha: str) -> str { cambiar_letra(ficha, "I", "R") }
+pub fn ficha_de_dato(dato: str) -> str { cambiar_letra(dato, "R", "I") }
+
+fn cambiar_letra(p: str, de: str, a: str) -> str {
+    let i: u64 = (p.rfind("/") ?? 0) + 1
+    if p[i..p.len()].starts_with("$$$de") { "${p[0..i]}$$$a${p[i + 2..p.len()]}" } else { "" }
+}

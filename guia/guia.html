@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Cómo funciona Linaje</title>
+<style>
+/*LETRAS*/
+@page { size: A4; margin: 20mm 18mm 20mm 18mm; @bottom-right { content: counter(page); font: 400 10pt "Alegreya Sans"; color: #a5a197; } background: #252421; }
+@page tapa { margin: 0; background: #1c1b19; @bottom-right { content: none; } }
+:root {
+  --mesa: #252421; --gel: #141311; --alzado: #33312d; --raya: #45423c; --tinta: #ece8dd; --gris: #a5a197;
+  --igual: #6b6964; --ocre: #d0711a; --ocre-letra: #ec8f3c; --brilla: #ffd23f;
+}
+* { box-sizing: border-box; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+html { font: 400 11.5pt/1.45 "Alegreya Sans", sans-serif; color: var(--tinta); background: var(--mesa); font-feature-settings: "lnum", "tnum"; }
+body { margin: 0; }
+h1, h2, h3, p, ul, ol, table, figure, pre { margin: 0; }
+
+/* Tapa: el gel ocupa la hoja entera */
+.tapa { page: tapa; width: 210mm; height: 297mm; position: relative; overflow: hidden; background: #1c1b19; break-after: page; }
+.tapa h1 { position: absolute; left: 18mm; top: 20mm; font-size: 96pt; line-height: .9; font-weight: 700; letter-spacing: -2pt; }
+.tapa p { position: absolute; left: 20mm; top: 61mm; width: 96mm; font-size: 19pt; line-height: 1.2; }
+.tapa .pie { top: auto; bottom: 11mm; width: 174mm; font-size: 11pt; color: var(--gris); }
+.tapa svg { position: absolute; left: 0; top: 0; width: 210mm; height: 297mm; }
+.tapa text { font: 700 11.5pt "Alegreya Sans"; fill: var(--tinta); }
+
+/* El texto va a la derecha; al margen, dónde está cada cosa en el código */
+section { break-before: page; }
+.par { display: grid; grid-template-columns: 38mm minmax(0, 1fr); gap: 0 8mm; }
+.par > .margen { font-size: 9.5pt; line-height: 1.32; color: var(--gris); padding-top: 1.5pt; }
+.par > .margen b { color: var(--tinta); font-weight: 700; }
+.ancho { grid-column: 1 / -1; }
+h2 { font-size: 27pt; line-height: 1.08; font-weight: 700; margin-bottom: 8pt; text-wrap: balance; }
+h3 { font-size: 14.5pt; line-height: 1.2; font-weight: 700; margin: 15pt 0 4pt; break-after: avoid; }
+p + p { margin-top: 6pt; }
+.bajada { font-size: 14pt; line-height: 1.36; }
+ul, ol { padding: 0 0 0 13pt; margin-top: 6pt; }
+li + li { margin-top: 3.5pt; }
+li::marker { color: var(--gris); }
+code, pre { font: 9pt/1.5 "Liberation Mono", "DejaVu Sans Mono", monospace; }
+code { overflow-wrap: anywhere; }
+pre.t { font-size: 8.4pt; }
+pre { background: var(--gel); padding: 9pt 11pt; border-radius: 2pt; white-space: pre-wrap; margin: 8pt 0; break-inside: avoid; }
+pre b { font-weight: 700; } pre .v { font-weight: 700; } pre .r { color: var(--brilla); font-weight: 700; } pre .a { color: var(--ocre-letra); font-weight: 700; } pre .g { color: var(--gris); }
+table { border-collapse: collapse; width: 100%; margin-top: 8pt; font-size: 10.5pt; line-height: 1.34; }
+th { text-align: left; font-weight: 700; padding: 0 10pt 3pt 0; border-bottom: 1.4pt solid var(--tinta); vertical-align: bottom; }
+td { padding: 4.5pt 10pt 4.5pt 0; border-bottom: .6pt solid var(--raya); vertical-align: top; }
+td:last-child, th:last-child { padding-right: 0; }
+tr { break-inside: avoid; }
+td.n, th.n { text-align: right; white-space: nowrap; }
+figure { margin: 12pt 0; break-inside: avoid; }
+figcaption { font-size: 9.5pt; line-height: 1.32; color: var(--gris); margin-top: 5pt; }
+svg { display: block; overflow: visible; }
+svg text { font-family: "Alegreya Sans"; fill: var(--tinta); }
+.color { display: inline-block; width: 26pt; height: 7pt; border-radius: 3.5pt; vertical-align: 1pt; }
+.c4 { background: var(--brilla); box-shadow: 0 0 7pt rgba(255, 200, 40, .4); } .c3 { background: var(--ocre); } .c2 { box-shadow: inset 0 0 0 1.2pt var(--igual); } .c1 { background: var(--igual); }
+.brilla { color: var(--brilla); font-weight: 700; } .ocre { color: var(--ocre-letra); font-weight: 700; } .fuerte { font-weight: 700; }
+img { display: block; width: 100%; }
+kbd { font: 700 11.5pt "Alegreya Sans"; color: var(--brilla); }
+
+.dos { display: grid; grid-template-columns: 66mm minmax(0, 1fr); gap: 0 12mm; margin-top: 4pt; }
+.dos h3 { margin-top: 0; }
+
+/* Un recorrido se dibuja como las ramas del árbol */
+.camino { list-style: none; padding: 0 0 0 17pt; margin: 10pt 0 0; position: relative; }
+.camino li { position: relative; padding-bottom: 9pt; margin: 0; break-inside: avoid; }
+.camino li::before { content: ""; position: absolute; left: -17pt; top: 4.5pt; width: 8pt; height: 8pt; border-radius: 50%; background: var(--tinta); }
+.camino li:not(:last-child)::after { content: ""; position: absolute; left: -13.8pt; top: 6pt; bottom: -8pt; width: 1.7pt; background: var(--tinta); }
+.camino b { display: block; font-size: 12pt; line-height: 1.25; }
+</style>
+</head>
+<body>
+
+<div class="tapa">
+  <svg id="tapa" viewBox="0 0 210 297"></svg>
+  <h1>Linaje</h1>
+  <p>Una prueba de ADN para tus archivos. Cómo se usa, cómo decide y qué hay adentro.</p>
+  <p class="pie">Cuatro copias de una carpeta, archivo por archivo. Lo que brilla existe en un solo lugar.</p>
+</div>
+
+<div>
+  <div class="par">
+    <div class="margen"></div>
+    <div>
+      <h2>Qué hace</h2>
+      <p class="bajada">Tenés “web”, “web copia”, “web respaldo” y “web final”. Querés borrar tres y te da miedo, porque no sabés cuál tiene lo último ni si alguna guarda algo que las otras perdieron. Linaje lee todo y te lo dice.</p>
+      <p style="margin-top:9pt">Contesta tres preguntas, para carpetas enteras o para archivos sueltos como un Word, un PDF o una foto:</p>
+      <ul>
+        <li>Cuál salió de cuál, de la más vieja a la más nueva.</li>
+        <li>Qué se pierde, con nombre y cantidad, si borrás cada una.</li>
+        <li>Con cuáles alcanza quedarse y cuánto espacio se libera.</li>
+      </ul>
+      <p style="margin-top:9pt">Buscar y comparar solo leen. Si después querés limpiar, te pregunta antes, manda las copias a la papelera y lo puede deshacer. No usa internet ni manda nada a ningún lado.</p>
+    </div>
+  </div>
+  <figure style="margin-top:14pt">
+<pre class="t"><span class="g">$ linaje informe.docx "informe FINAL.docx" "informe final v2 (1).docx"</span>
+
+<b>De la más vieja a la más nueva</b>
+
+  informe.docx  (último cambio: 29 nov 2026)
+  └─ informe FINAL.docx  (último cambio: 3 dic 2026)  probable
+     └─ informe final v2 (1).docx  (último cambio: 10 dic 2026)  probable
+
+<b>informe.docx</b>
+  <span class="v">Podés borrarlo si te quedás con informe FINAL.docx y no querés versiones viejas</span>
+  - versión vieja de informe FINAL.docx; todo lo que dice sigue allá
+
+<b>informe FINAL.docx</b>
+  <span class="a">Parece una versión vieja: antes de borrarlo, mirá el renglón que falta en
+  informe final v2 (1).docx</span>
+  - por la fecha parece más viejo que informe final v2 (1).docx; 1 renglón no está allá
+
+<b>informe final v2 (1).docx</b>
+  <span class="r">No lo borres todavía</span>
+  - más nuevo que informe FINAL.docx; 3 renglones no están allá</pre>
+    <figcaption>Salida real, con tres versiones de un informe inventado para esta guía.</figcaption>
+  </figure>
+  <div class="par">
+    <div class="margen"></div>
+    <p>Fijate en el del medio. No dice “borralo”: avisa que hay un renglón que la versión nueva no tiene. Ese renglón es un puntaje que cambió, y vos sabés si importa.</p>
+  </div>
+</div>
+
+<section>
+  <h2>La pantalla</h2>
+  <p style="max-width:140mm">Escribí <code>linaje</code>. Alcanza con las flechas, <kbd>enter</kbd> para elegir y <kbd>esc</kbd> para volver. El mouse también anda.</p>
+  <figure><img src="IMAGEN" alt=""><figcaption>Arriba, el botón que limpia todo de una vez. Abajo, lo que está repetido, de lo que más ocupa a lo que menos. A la derecha, qué se iría.</figcaption></figure>
+  <div class="dos">
+    <div>
+      <p style="margin-top:0"><b>Todo de una vez.</b> “Limpiar todo lo idéntico” deja una copia de cada cosa. No toca las versiones viejas: esas se eligen aparte.</p>
+      <p><b>De a un grupo.</b> Al entrar en uno, dice por qué cada copia sobra o no y muestra qué podés hacer: mandar a la papelera, ver qué cambia, abrir la carpeta o volver.</p>
+    </div>
+    <div>
+      <p style="margin-top:0"><b>En una sola parte.</b> En el inicio podés elegir un tipo de archivo o una carpeta. También podés escribirlo: “fotos”, “descargas” o una ruta.</p>
+      <p><b>Varios juntos.</b> En la lista, <kbd>espacio</kbd> marca un grupo y el botón de arriba pasa a limpiar solo lo marcado. Con <kbd>/</kbd> buscás por nombre.</p>
+    </div>
+  </div>
+  <p style="margin-top:12pt; max-width:140mm">Antes de mover algo siempre pregunta. Una copia que tiene algo propio no se puede elegir: si la querés sacar igual, la borrás vos a mano.</p>
+</section>
+
+<section>
+  <div class="par">
+    <div class="margen">Las palabras se entienden en español y en inglés: <code>documentos</code> y <code>documents</code> hacen lo mismo.</div>
+    <div>
+      <h2>Lo mismo, escrito</h2>
+      <p>Todo lo de la pantalla se puede pedir con una orden. Si un nombre tiene espacios, va entre comillas.</p>
+
+      <h3>Buscar</h3>
+<pre>linaje todo                     <span class="g">toda tu carpeta personal</span>
+linaje documentos               <span class="g">o fotos, videos, carpetas...</span>
+linaje fotos descargas          <span class="g">un tipo, en un solo lugar</span></pre>
+
+      <h3>Comparar copias que ya conocés</h3>
+<pre>linaje web "web respaldo" --html informe.html
+linaje informe.docx "informe FINAL.docx" informe.pdf</pre>
+      <p>Todas carpetas o todos archivos, de 2 a 60. Con <code>--html</code> guarda además el informe para el navegador.</p>
+
+      <h3>Juntar lo que está repartido</h3>
+<pre>linaje unir web "web respaldo" --en "web unida"</pre>
+      <p>Arma una carpeta nueva con la copia más reciente, más lo que solo tienen las otras. Las originales quedan como están.</p>
+
+      <h3>Limpiar, ordenar y deshacer</h3>
+<pre>linaje limpiar documentos       <span class="g">pregunta copia por copia</span>
+linaje ordenar descargas        <span class="g">lo suelto, a carpetas por tipo</span>
+linaje deshacer                 <span class="g">devuelve lo último que se movió</span></pre>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="par">
+    <div class="margen"><b>limpieza.blood</b> vuelve a comparar antes de mover. <b>papelera.blood</b> y <b>movimientos.blood</b> mueven y anotan.</div>
+    <div>
+      <h2>Limpiar y ordenar sin perder nada</h2>
+      <p>Son las únicas dos cosas que mueven archivos tuyos. Ninguna borra para siempre.</p>
+      <h3>Qué pasa cuando mandás una copia a la papelera</h3>
+      <ol class="camino">
+        <li><b>Te pregunta</b>La respuesta que viene elegida es “No”.</li>
+        <li><b>La vuelve a comparar</b>Entre la búsqueda y tu respuesta pudo cambiar algo. Si ahora tiene algo que las otras no, o si la otra copia ya no está, la deja donde está y te avisa.</li>
+        <li><b>Lo anota</b>Primero escribe qué va a mover y después lo mueve. Si se corta la luz en el medio, igual sabe qué deshacer.</li>
+        <li><b>La mueve a la papelera del sistema</b>La misma que usás siempre. El espacio se recupera cuando la vaciás.</li>
+      </ol>
+      <p>No toca tus carpetas principales, los discos, los accesos directos ni la carpeta donde estás parado.</p>
+
+      <h3>Qué hace al ordenar</h3>
+      <p>Toma los archivos sueltos de una carpeta y los lleva a Documentos, Imágenes, Videos, Música, Comprimidos, Programas o Código. Antes muestra la lista completa. Las carpetas que ya tenés no se tocan, y ningún archivo se pisa: si el nombre está ocupado, usa otro.</p>
+      <p>Deja quietos los que no conoce, las descargas a medio bajar, los accesos directos y los archivos de configuración. Y no ordena la carpeta de un proyecto ni una donde vive un programa, porque moverles archivos los puede romper.</p>
+
+      <h3>Deshacer</h3>
+      <p><code>linaje deshacer</code>, o la opción del inicio, devuelve la última tanda entera. Si en el lugar ya hay otra cosa, no la pisa. En Mac, lo que fue a la papelera se restaura desde la papelera misma. En Windows, un pendrive o un disco de red no tienen papelera: ahí no mueve nada y lo dice.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="par">
+    <div class="margen">Es un solo archivo y no necesita nada más. Para sacarlo, se borra.</div>
+    <div>
+      <h2>Instalarlo y ajustarlo</h2>
+      <p>El repositorio trae un instalador para cada sistema. Baja el archivo, comprueba que haya llegado bien y lo deja listo para escribir <code>linaje</code> desde cualquier lado. No pide administrador.</p>
+      <table>
+        <tr><th style="width:30mm">Sistema</th><th>Qué usar</th><th style="width:58mm">Qué hace falta</th></tr>
+        <tr><td>Linux</td><td><code>instalar.sh</code></td><td>Ubuntu 24.04, Debian 13 o más nuevo, en PC o en ARM.</td></tr>
+        <tr><td>Mac</td><td><code>instalar.sh</code></td><td>Procesador Apple.</td></tr>
+        <tr><td>Windows 10 y 11</td><td><code>instalar.ps1</code></td><td>64 bits. Puede preguntar antes de abrirlo la primera vez, porque el programa no está firmado.</td></tr>
+      </table>
+      <p style="margin-top:9pt">Los comandos exactos están en <code>LEEME.md</code>.</p>
+      <h3>Español e inglés</h3>
+      <p>Es el mismo programa. Arranca en español si tu sistema está en español y, si no, en inglés. Se cambia desde el inicio, con la opción “English”, y queda guardado.</p>
+      <h3>Opciones</h3>
+      <table>
+        <tr><td style="width:41mm"><code>--html ARCHIVO</code></td><td>Guarda el informe como página. Si el archivo ya existe y no es un informe de Linaje, no lo pisa.</td></tr>
+        <tr><td><code>--todo</code></td><td>Muestra la lista completa en vez de resumirla.</td></tr>
+        <tr><td><code>--json</code></td><td>Los mismos datos, para usarlos desde otro programa.</td></tr>
+        <tr><td><code>--si</code></td><td>Al ordenar o deshacer, no pregunta. Limpiar pregunta siempre.</td></tr>
+        <tr><td><code>--principal NOMBRE</code></td><td>Al unir, cuál manda. Si no, la que se editó más recientemente.</td></tr>
+        <tr><td><code>--mezclar</code></td><td>Al unir, pone lo de las otras en su lugar cuando está libre, y no en una carpeta aparte.</td></tr>
+        <tr><td><code>--idioma en</code></td><td>Pasa a inglés y queda así. Con <code>es</code> vuelve al español.</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Cómo se lee el informe</h2>
+  <p style="max-width:135mm">El dibujo es un gel de laboratorio, como el de una prueba de paternidad: cada columna es una copia, y las bandas a la misma altura son lo mismo.</p>
+  <figure id="fig-informe"></figure>
+  <div class="dos">
+    <div>
+      <h3>Los colores</h3>
+      <table>
+        <tr><td style="width:13mm"><span class="color c4"></span></td><td>Solo está en esa copia. Es lo que se pierde si la borrás.</td></tr>
+        <tr><td><span class="color c3"></span></td><td>Es una versión vieja: la nueva está en otra copia.</td></tr>
+        <tr><td><span class="color c2"></span></td><td>No está suelto, pero se saca del git de otra copia.</td></tr>
+        <tr><td><span class="color c1"></span></td><td>Está igual en otra copia.</td></tr>
+      </table>
+      <p style="margin-top:9pt">En la página, si tocás una banda aparece qué archivos son o qué dice el renglón.</p>
+      <p>Una línea entera del árbol es un orden probado. Una cortada se apoya en indicios. Un círculo vacío es un estado del que no quedó copia.</p>
+    </div>
+    <div>
+      <h3>Los veredictos</h3>
+      <table>
+        <tr><td class="fuerte" style="width:43mm">Podés borrarla si te quedás con X</td><td>Todo lo que tiene está en X, idéntico o en su git.</td></tr>
+        <tr><td class="fuerte">... y no querés versiones viejas</td><td>Lo único que se pierde son versiones anteriores de archivos que siguieron cambiando.</td></tr>
+        <tr><td class="ocre">Parece una versión vieja, pero...</td><td>Lo dicen las fechas y no hay una prueba mejor. Cuenta qué mirar antes.</td></tr>
+        <tr><td class="brilla">No la borres todavía</td><td>Tiene algo que no está en ningún otro lado, o algo que no se pudo leer.</td></tr>
+        <tr><td class="brilla">No la borres: es parte de...</td><td>Está repetida, pero vive adentro de un proyecto que puede necesitarla.</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="par">
+    <div class="margen"><b>leer.blood</b> recorre las carpetas y saca las huellas. <b>historia.blood</b> lee el git de cada copia.</div>
+    <div>
+      <h2>Cuándo dos archivos son el mismo</h2>
+      <p>De cada archivo se saca una huella: un número de 40 letras y cifras que depende de todo el contenido. Si cambia una coma, cambia entero. Dos archivos con la misma huella son iguales aunque se llamen distinto o estén en otra carpeta.</p>
+<pre>5c1b14949828006ed75a3e8858957f86a2f7e2eb</pre>
+      <p>Esa es la de un archivo que solo dice “hola”.</p>
+      <p>Se llama SHA-1 y está calculada como la calcula git. Por eso se puede preguntar si un archivo está guardado en el historial de otra copia sin sacarlo de ahí: git ya lo tiene anotado con ese mismo número.</p>
+
+      <h3>Lo que no hace falta leer</h3>
+      <p>Dos archivos de distinto tamaño no pueden ser iguales. Primero se anotan los tamaños de todas las copias, y se leen solo los archivos cuyo tamaño aparece en más de una. Un video de 2 GB que está en una sola copia no se abre: ya se sabe que es único. Si otra copia tiene git, se lee todo, porque git no dice cuánto pesa lo que guarda.</p>
+
+      <h3>Lo que no cuenta</h3>
+      <ul>
+        <li><code>node_modules</code>, <code>.next</code>, entornos de Python y otras carpetas que se vuelven a crear solas no se miran. El informe avisa cuáles encontró.</li>
+        <li>Lo que hay en <code>dist</code>, <code>build</code>, <code>out</code> o <code>target</code> no se cuenta como pérdida, pero solo si al lado está el proyecto que lo genera y si nadie lo guardó en git. Si está en git, puede estar hecho a mano y se cuida.</li>
+      </ul>
+
+      <h3>Lo que git esconde</h3>
+      <p>Además de las ramas, se revisan tres lugares donde puede quedar trabajo sin que se note: los guardados de <code>git stash</code>, también los viejos; los commits de otras carpetas de trabajo hechas con <code>git worktree</code>; y los repositorios que estén adentro de subcarpetas.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="par">
+    <div class="margen"><b>comparar.blood</b> compara las copias de a dos y decide el orden. <b>arbol.blood</b> arma el árbol con esas comparaciones.</div>
+    <div>
+      <h2>Cuál vino primero</h2>
+      <p>Cuando un archivo está en dos copias con distinto contenido, hay que saber cuál es el nuevo. Linaje junta pruebas y usa la más fuerte que tenga:</p>
+      <ol class="camino">
+        <li><b>El historial de git</b>Si la versión de A está guardada en el git de B, B ya pasó por ahí y siguió. Es la prueba más firme.</li>
+        <li><b>Lo que anotó el programa que lo guardó</b>Word guarda adentro del archivo la fecha y cuántas veces se guardó. De una foto, la achicada o sin datos de cámara salió de la otra.</li>
+        <li><b>Las fechas de los archivos</b>Se toma la más vieja que tenga ese contenido en cualquiera de las copias, porque copiar un archivo puede cambiarle la fecha pero nunca lo hace más viejo.</li>
+        <li><b>El contenido</b>Si una versión dice todo lo de la otra y algo más, suele ser la nueva. Solo se usa cuando no hay nada mejor, y queda como “probable”.</li>
+      </ol>
+      <p>Si nada alcanza, dice “no sé cuál es más nuevo”. No inventa.</p>
+
+      <h3>El árbol</h3>
+      <p>Con el orden de cada par arma la historia completa. Cada copia cuelga de la más parecida entre las que son anteriores. Si dos cambiaron cada una por su lado, ninguna salió de la otra: las dos salieron de un estado que ya no existe, y ese estado se dibuja como un círculo vacío, con la fecha más tardía que pudo tener.</p>
+      <figure id="fig-arbol"></figure>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="par">
+    <div class="margen">Los pendrives también redondean la hora a dos segundos. Una diferencia así de chica no cuenta.</div>
+    <div>
+      <h2>Fechas que mienten</h2>
+      <p>Si la mitad o más de los archivos de una carpeta se escribió dentro de los mismos dos minutos, esa no es la fecha en que alguien los editó: es el momento en que se copiaron. Esas fechas se descartan, pero el momento sirve, porque todo lo que hay ahí ya existía ese día.</p>
+      <p>Con los PDF pasa algo parecido. Exportar hoy un Word de hace un mes da un PDF con fecha de hoy y texto viejo, así que la fecha de un PDF nunca prueba que lo que dice sea nuevo.</p>
+    </div>
+  </div>
+  <div class="par" style="margin-top:12pt">
+    <div class="margen" style="padding-top:18pt">Es la parte más delicada: acá se decide si una versión vieja sobra o no.</div>
+    <div>
+      <h3 style="margin-top:6pt">Vieja, o cambiada por su lado</h3>
+      <p>Que tu versión sea más vieja no significa que sobre. Si las dos copias ya se habían separado cuando la editaste, tiene trabajo que la otra nunca vio. Para saberlo se acota cuándo se separaron:</p>
+      <figure id="fig-separacion"></figure>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="par">
+    <div class="margen"><b>huella.blood</b> abre textos, documentos y fotos. <b>hoja.blood</b> saca el texto de un PDF.</div>
+    <div>
+      <h2>Qué mira adentro de cada archivo</h2>
+      <p>Si dos archivos no son idénticos, importa cuánto difieren. Un Word que solo cambió de letra no es lo mismo que uno al que le falta un párrafo. Por eso los abre.</p>
+    </div>
+  </div>
+  <table style="margin-top:12pt">
+    <tr><th style="width:36mm">Clase</th><th>Qué compara</th><th style="width:62mm">De qué se cuida</th></tr>
+    <tr><td>Texto y código</td><td>Renglón por renglón. Cuenta cuántos faltan en la otra versión.</td><td>Espacios al final, saltos de línea de Windows y la forma vieja de guardar los acentos no cuentan como cambio.</td></tr>
+    <tr><td>Word y LibreOffice</td><td>Párrafos, tablas, notas al pie y al final, y si cambió alguna imagen de adentro.</td><td>Entre dos Word, los renglones se comparan enteros.</td></tr>
+    <tr><td>Excel y planillas</td><td>Los valores, los textos y las fórmulas.</td><td>Dos planillas con el mismo resultado y distinta fórmula son distintas.</td></tr>
+    <tr><td>PDF</td><td>El texto, buscándolo también adentro de los párrafos, porque un PDF los corta en otro lado.</td><td>“Son 1.500” no se da por encontrado en “Son 1.500.000”.</td></tr>
+    <tr><td>Fotos</td><td>Cómo se ven, el tamaño, si conservan los datos de la cámara y el momento de la toma.</td><td>Dos fotos de una ráfaga son distintas aunque se parezcan.</td></tr>
+    <tr><td>Todo lo demás</td><td>Solo si es idéntico, el nombre y la fecha.</td><td>Un video o un programa no se abre para mirarle adentro.</td></tr>
+  </table>
+  <div class="par" style="margin-top:16pt">
+    <div class="margen">Con menos detalle, dos fotos seguidas de una ráfaga pasarían por la misma.</div>
+    <div>
+      <h3 style="margin-top:0">Cómo reconoce una foto</h3>
+      <p>La gira como la gira la cámara y la reduce a 64 por 64 cuadros en grises. Dos fotos son la misma si sus cuadros difieren en promedio 3,5 o menos, de 255 tonos posibles, y ninguno difiere más de 55. Si las dos traen anotado el momento de la toma y no coincide, son distintas aunque se vean iguales.</p>
+      <figure id="fig-foto"></figure>
+      <p>Se probó con 65 fotos de verdad. Recomprimidas, achicadas a la mitad y pasadas a PNG, las reconoció en los 195 casos. La misma foto corrida un 1%, como en una ráfaga, no la confundió nunca.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="par">
+    <div class="margen"><b>veredicto.blood</b> juzga cada copia. <b>contar.blood</b> tiene todas las frases: la terminal y la página dicen lo mismo.</div>
+    <div>
+      <h2>Cuándo dice que podés borrar</h2>
+      <p>Pregunta por cada archivo de la copia, en este orden, y se queda con la primera respuesta que dé que sí:</p>
+      <table>
+        <tr><td style="width:15mm"><span class="color c1"></span></td><td>¿Está idéntico en otra copia? No se pierde nada.</td></tr>
+        <tr><td><span class="color c2"></span></td><td>¿Está en el git de otra copia? Tampoco: se puede recuperar.</td></tr>
+        <tr><td><span class="color c3"></span></td><td>¿Hay otra versión más nueva, y esta no cambió por su lado? Se pierde una versión vieja.</td></tr>
+        <tr><td><span class="color c4"></span></td><td>Si no, se pierde algo que no está en ningún otro lado. Con un solo archivo así, la copia entera pasa a “No la borres todavía”.</td></tr>
+      </table>
+      <p style="margin-top:9pt">El mismo resultado da un commit de git que las otras no tengan, o cualquier cosa que no se haya podido leer. Ante la duda, el error es siempre para el lado de no borrar.</p>
+
+      <h3>Con cuáles alcanza</h3>
+      <p>Que cada copia se pueda borrar no quiere decir que se puedan borrar todas. Dos carpetas idénticas dicen, las dos, “podés borrarla si te quedás con la otra”. Por eso el resumen busca el grupo más chico de copias que guarda todo:</p>
+      <figure id="fig-alcanza"></figure>
+      <p>Hasta 12 copias prueba todas las combinaciones, así que la respuesta es la más chica que existe. Con más, va eligiendo la que más agrega en cada paso. Hace la cuenta dos veces: sin perder ni una versión vieja, y aceptando perderlas.</p>
+
+      <h3>Cuánto se libera</h3>
+      <p>Es lo que pesan los archivos de las copias que sobran. Si adentro hay carpetas que no se miran, como <code>node_modules</code>, dice “al menos”, porque eso también ocupa y no está en la cuenta.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="par">
+    <div class="margen"><b>buscar.blood</b><br>Una carpeta con 28.761 archivos la recorre y la compara en menos de 3 segundos.</div>
+    <div>
+      <h2>Buscar y unir</h2>
+      <h3 style="margin-top:4pt">Cómo encuentra las copias</h3>
+      <p>Comparar cada carpeta con todas las demás tardaría demasiado. Lo hace al revés: busca archivos gemelos y mira en qué carpetas están.</p>
+      <ol class="camino">
+        <li><b>Cada par de gemelos vota</b>Si <code>a/web/src/x.js</code> y <code>b/web2/src/x.js</code> son iguales, es un voto para que <code>a/web</code> y <code>b/web2</code> sean copias.</li>
+        <li><b>Se cuentan los votos</b>Hacen falta 3 o más, y que sumen al menos la quinta parte de la carpeta más chica. Lo que está repetido en más de 12 lugares, como un ícono, no vota.</li>
+        <li><b>Se descarta lo de adentro</b>Si dos carpetas son copias, sus subcarpetas también, y alcanza con las de afuera. Las partes internas de un proyecto no se ofrecen para limpiar.</li>
+        <li><b>Se juntan los documentos sueltos</b>Por nombre, sacándole “final”, “copia”, “v2” y los números; por tener la mitad del texto en común; o por verse igual, si son fotos.</li>
+      </ol>
+    </div>
+  </div>
+  <div class="par" style="margin-top:12pt">
+    <div class="margen" style="padding-top:18pt"><b>unir.blood</b><br>Si algo no llegó bien, lo dice con nombre, avisa que no borres las originales y termina con error.</div>
+    <div>
+      <h3 style="margin-top:0">Cómo une sin romper nada</h3>
+      <ol class="camino">
+        <li><b>Copia la principal tal cual</b>Queda igual, con sus permisos, sus fechas y su git.</li>
+        <li><b>Agrega lo que solo tienen las otras</b>Va a <code>_otras copias</code>, separado por copia, con una nota que explica de dónde salió cada archivo. No va mezclado porque algo que falta en la principal quizás lo borraste a propósito. Con <code>--mezclar</code>, va a su lugar cuando está libre.</li>
+        <li><b>Trae los historiales de git</b>Si otra copia tiene commits que la principal no tiene, se guarda su historial completo.</li>
+        <li><b>Vuelve a leer todo lo que escribió</b>Compara la huella de cada archivo nuevo con la del original. Después repasa todas las copias y busca cada contenido en la carpeta nueva, sin confiar en su propio plan.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="par">
+    <div class="margen">Está escrito en Blood 0.0.26, un lenguaje nuevo que todavía es versión de prueba. Usa todos los núcleos del procesador para leer y para abrir documentos.</div>
+    <div>
+      <h2>Qué hay adentro</h2>
+      <p>Una corrida pasa por estos archivos, en orden:</p>
+      <ol class="camino">
+        <li><b>entrada.blood, main.blood</b>Eligen el idioma, entienden lo que escribiste, revisan que las rutas existan y llaman a los demás.</li>
+        <li><b>leer.blood, historia.blood</b>Recorren las carpetas a la vez, leen el git, anotan tamaños y sacan huellas.</li>
+        <li><b>huella.blood, hoja.blood</b>Abren solo lo que no es igual en todas las copias.</li>
+        <li><b>comparar.blood, sueltos.blood</b>Comparan de a dos: qué cambió, cuál es más nueva y qué tan seguro es.</li>
+        <li><b>arbol.blood</b>Cuelga cada copia de la más parecida entre las anteriores. Si dos cambiaron por su lado, dibuja el antepasado que falta.</li>
+        <li><b>veredicto.blood</b>Decide qué se pierde con cada una y con cuáles alcanza.</li>
+        <li><b>contar.blood, datos.blood</b>Lo escriben para la terminal, para la página o como JSON.</li>
+      </ol>
+      <p>La pantalla son otros tres: <b>pantalla.blood</b> sabe qué hace cada tecla, <b>dibujo.blood</b> la dibuja y <b>trabajador.blood</b> busca por detrás para que no se trabe. <b>plantilla.blood</b> es la página web metida adentro del programa: por eso un informe es un solo archivo que se abre sin internet. La carpeta <b>ingles</b> es el mismo programa traducido, y se genera sola.</p>
+
+      <h3>Si querés cambiar algo</h3>
+<pre class="t">export PATH="$HOME/.blood/bin:$PATH"
+python3 herramientas/generar.py         <span class="g">si cambiaste algo</span>
+blood pkg fetch                         <span class="g">solo la primera vez</span>
+blood build --opt 1 linaje.main -o ./linaje
+blood test                              <span class="g">pruebas chicas</span>
+python3 pruebas/todas.py 30 1           <span class="g">todas las demás, a la vez</span>
+python3 herramientas/guia.py            <span class="g">vuelve a armar este PDF</span></pre>
+      <p>Los dos números de las pruebas al azar son los segundos y la semilla: con la misma semilla inventa los mismos casos. Compilá siempre con <code>--opt 1</code>. Con más optimización, esta versión del compilador puede generar código equivocado.</p>
+      <p>El inglés está en <b>idiomas/ingles.txt</b>, los límites de las fotos en <b>huella.blood</b> y las carpetas que se saltean al principio de <b>leer.blood</b>.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="par">
+    <div class="margen">Las pruebas inventan una historia que conocen de antemano, corren Linaje y controlan la respuesta con una cuenta aparte.</div>
+    <div>
+      <h2>Cómo se probó</h2>
+      <p>Decir “podés borrarla” y equivocarse es lo peor que puede hacer. La última tanda, sobre esta versión:</p>
+      <table>
+        <tr><th>Prueba</th><th class="n">Cantidad</th><th class="n">Errores</th></tr>
+        <tr><td>Familias de carpetas inventadas: copias, ediciones, archivos borrados y movidos, fechas pisadas, con y sin git</td><td class="n">740</td><td class="n">0</td></tr>
+        <tr><td>Grupos de documentos inventados, con la cuenta de renglones que faltan hecha aparte</td><td class="n">15.895</td><td class="n">0</td></tr>
+        <tr><td>Word, PDF y fotos rotos a propósito, para ver si se cae</td><td class="n">17.368</td><td class="n">0</td></tr>
+      </table>
+      <p style="margin-top:9pt">Las que mueven archivos se prueban en una carpeta personal inventada: se cambia algo mientras pregunta, se corta por la mitad, se ocupa el lugar al que hay que volver. Después de deshacer, todo tiene que quedar byte por byte como al principio.</p>
+    </div>
+  </div>
+  <div class="par" style="margin-top:14pt">
+    <div class="margen">Con los archivos ya en memoria. La primera vez tarda lo que tarde el disco.</div>
+    <div>
+      <table style="margin-top:0">
+        <tr><th>Cuánto tarda</th><th class="n">Segundos</th></tr>
+        <tr><td>Buscar copias en una carpeta personal entera, 64.119 archivos</td><td class="n">4,8</td></tr>
+        <tr><td>Buscar copias en una carpeta de proyectos, 28.761 archivos</td><td class="n">2,8</td></tr>
+        <tr><td>Buscar copias en Descargas, 250 archivos</td><td class="n">0,2</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="par">
+    <div class="margen">El informe de carpetas muestra nombres de archivos, no lo que dicen. El de archivos sueltos sí muestra renglones: fijate antes de compartirlo.</div>
+    <div>
+      <h2>Lo que no puede saber</h2>
+      <ul style="margin-top:2pt">
+        <li>Si algo te importa. Te dice qué falta en la otra copia, no si lo borraste a propósito.</li>
+        <li>Qué copia es la buena. Te dice cuál es la más nueva, y la más nueva puede estar rota.</li>
+        <li>Qué dice un PDF escaneado. Es una foto de una hoja: ahí solo sabe si dos archivos son idénticos.</li>
+        <li>Qué cambió en el formato de un Word. Letra, colores y márgenes no los compara.</li>
+        <li>Qué hay en la nube, en otro disco o en la papelera. Solo mira lo que le das.</li>
+        <li>Qué pasó con un archivo suelto que perdió su fecha al copiarse. Por eso, cuando el orden sale solo de la fecha, te pide mirar antes.</li>
+      </ul>
+      <h3>Antes de borrar algo grande</h3>
+      <p>Abrí la copia con la que te vas a quedar y fijate que funcione. Mandá la otra a la papelera y vaciala unos días después. Si pasó un tiempo desde el informe, correlo de nuevo: vale para el momento en que se hizo.</p>
+    </div>
+  </div>
+</section>
+
+<script>
+const E = /*DATOS*/null;
+const NS = 'http://www.w3.org/2000/svg';
+const COLOR = { 1: '#6b6964', 2: '#6b6964', 3: '#d0711a', 4: '#ffd23f' };
+const nodo = (p, tag, at, texto) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (texto !== undefined) e.textContent = texto; p.append(e); return e; };
+const lienzo = (id, w, h, ancho) => { const s = document.createElementNS(NS, 'svg'); s.setAttribute('viewBox', `0 0 ${w} ${h}`); s.style.width = ancho || '100%'; document.getElementById(id).prepend(s); return s; };
+const banda = (s, x, y, w, h, c) => {
+  /* El brillo: dos bandas más anchas y casi transparentes detrás */
+  if (String(c) === '4') [[1.5, .1], [.75, .16]].forEach(([d, o]) => nodo(s, 'rect', { x: x - d, y: y - d, width: w + 2 * d, height: h + 2 * d, rx: h / 2 + d, fill: '#ffc828', opacity: o }));
+  return nodo(s, 'rect', { x, y, width: w, height: h, rx: h / 2, fill: COLOR[c] || c });
+};
+const leyenda = (id, t) => { const c = document.createElement('figcaption'); c.textContent = t; document.getElementById(id).append(c); };
+
+/* ---------- Tapa ---------- */
+{
+  const s = document.getElementById('tapa');
+  const x0 = 18, ancho = 43.5, n = 4, arriba = 104;
+  const nombres = E.web.copias.map((c) => c.nombre);
+  nombres.forEach((t, i) => {
+    const cx = x0 + ancho * (i + .5);
+    const m = t.length > 16 ? [t.slice(0, 15), t.slice(15)] : [t];
+    m.forEach((l, k) => nodo(s, 'text', { x: cx, y: arriba - 6 - (m.length - 1 - k) * 4.4, 'text-anchor': 'middle', style: 'font-size:4px' }, l));
+    nodo(s, 'path', { d: `M${cx - 15} ${arriba - 2}h30v2.2a1 1 0 0 1 -1 1h-28a1 1 0 0 1 -1 -1z`, fill: '#0d0c0b' });
+  });
+  nodo(s, 'rect', { x: x0 - 4, y: arriba + 3.4, width: ancho * n + 8, height: 278 - arriba - 3.4, rx: 2, fill: '#0f0e0d' });
+  let y = arriba + 9;
+  const filas = E.web.filas;
+  const paso = (274 - y) / filas.length;
+  filas.forEach((f, k) => {
+    const alto = 2.1 + 1.7 * Math.abs(Math.sin(k * 2.7 + 1));
+    for (let i = 0; i < n; i++) if (f.e[i] !== '0') { const w = f.e[i] === '4' ? 36 : 31; banda(s, x0 + ancho * (i + .5) - w / 2, y + (paso - alto) / 2, w, alto, f.e[i]); }
+    y += paso;
+  });
+}
+
+/* ---------- El informe, con sus partes señaladas ---------- */
+{
+  const D = E.docs, n = 5, W = 174, izq = 27, col = (W - izq - 30) / n;
+  const s = lienzo('fig-informe', W, 98);
+  const cx = (i) => izq + col * (i + .5);
+  const txt = (x, y, t, o = {}) => nodo(s, 'text', { x, y, 'font-size': o.f || 3.1, 'text-anchor': o.a || 'start', 'font-weight': o.b ? 700 : 400, style: 'fill:' + (o.c || '#ece8dd') }, t);
+  const yy = [6, 17, 24, 38, 28.5];
+  const fechas = [['20 nov', 6], ['29 nov', 17], ['3 dic', 24], ['10 dic', 38]];
+  fechas.forEach(([t, y]) => txt(izq - 3, y + 1, t, { a: 'end', c: '#a5a197' }));
+  [[0, 1], [1, 2], [2, 3], [2, 4]].forEach(([a, b]) => nodo(s, 'path', { d: `M${cx(a)} ${yy[a]}H${cx(b)}V${yy[b]}`, fill: 'none', stroke: '#ece8dd', 'stroke-width': .65, 'stroke-dasharray': '1.9 1.3' }));
+  D.copias.forEach((c, i) => {
+    nodo(s, 'path', { d: `M${cx(i)} ${yy[i] + 1.6}V45`, stroke: '#8a867c', 'stroke-width': .4, 'stroke-dasharray': '.1 1.3', 'stroke-linecap': 'round' });
+    nodo(s, 'circle', { cx: cx(i), cy: yy[i], r: 1.5, fill: '#ece8dd' });
+    const p = c.nombre === 'informe final v2 (1).docx' ? ['informe final', 'v2 (1).docx'] : c.nombre.includes('FINAL') ? ['informe', c.nombre.slice(8)] : [c.nombre];
+    p.forEach((l, k) => txt(cx(i), 53.5 - (p.length - 1 - k) * 3.8, l, { a: 'middle', b: 1, f: 3.4 }));
+  });
+  nodo(s, 'rect', { x: izq, y: 56.5, width: col * n, height: 30, rx: 1.5, fill: '#141311' });
+  let y = 59.5;
+  D.filas.forEach((f) => { for (let i = 0; i < n; i++) if (f.e[i] !== '0') { const w = f.e[i] === '4' ? col * .84 : col * .7; banda(s, cx(i) - w / 2, y, w, 1.35, f.e[i]); } y += 2.05; });
+  const fallo = [['Parece una', 'versión vieja', '#ec8f3c'], ['Podés', 'borrarlo', '#ece8dd'], ['Parece una', 'versión vieja', '#ec8f3c'], ['No lo borres', 'todavía', '#ffd23f'], ['Podés', 'borrarlo', '#ece8dd']];
+  fallo.forEach(([a, b, c], i) => { txt(cx(i) - col * .42, 92, a, { b: 1, f: 3.6, c }); txt(cx(i) - col * .42, 96, b, { b: 1, f: 3.6, c }); });
+  const xr = izq + col * n + 4;
+  const nota = (y, l, hasta) => { nodo(s, 'path', { d: `M${xr - 1.5} ${y}H${hasta}`, stroke: '#a5a197', 'stroke-width': .3 }); l.forEach((t, k) => txt(xr, y + 1 + k * 3.7, t, { f: 3.1, c: '#a5a197' })); };
+  nota(28.5, ['El árbol: el tiempo', 'va hacia abajo.'], cx(4) + 2.4);
+  nota(52.5, ['Cada columna es', 'un archivo.'], cx(4) + 8);
+  nota(64, ['Cada fila es un', 'renglón. Amarillo:', 'lo dice uno solo.'], izq + col * n);
+  nota(92.5, ['El veredicto', 'de cada uno.'], cx(4) + 8.3);
+  leyenda('fig-informe', 'Cinco versiones de un mismo informe. El PDF y el Word “FINAL” dicen lo mismo, y por eso sobra el PDF: el Word se puede editar. Lo único que está en un solo lugar son los tres renglones nuevos de la versión v2 y un puntaje viejo de los apuntes.');
+}
+
+/* ---------- El antepasado perdido ---------- */
+{
+  const s = lienzo('fig-arbol', 128, 47);
+  const txt = (x, y, t, o = {}) => nodo(s, 'text', { x, y, 'font-size': o.f || 3.3, 'text-anchor': o.a || 'middle', 'font-weight': o.b ? 700 : 400, style: 'fill:' + (o.c || '#ece8dd') }, t);
+  const via = (d, corta) => nodo(s, 'path', { d, fill: 'none', stroke: '#ece8dd', 'stroke-width': .7, ...(corta ? { 'stroke-dasharray': '1.9 1.3' } : {}) });
+  via('M43 6H24V34'); via('M43 6H62V20'); via('M62 20H88V38', true);
+  [[24, 34], [62, 20], [88, 38]].forEach(([x, y]) => { nodo(s, 'path', { d: `M${x} ${y + 1.6}V41`, stroke: '#8a867c', 'stroke-width': .4, 'stroke-dasharray': '.1 1.3', 'stroke-linecap': 'round' }); nodo(s, 'circle', { cx: x, cy: y, r: 1.6, fill: '#ece8dd' }); });
+  nodo(s, 'circle', { cx: 43, cy: 6, r: 1.6, fill: '#252421', stroke: '#ece8dd', 'stroke-width': .7 });
+  [[24, 'web'], [62, 'web respaldo'], [88, 'web final']].forEach(([x, t]) => txt(x, 45.5, t, { b: 1, f: 3.5 }));
+  txt(46.5, 3, 'de este estado no quedó copia', { a: 'start', c: '#a5a197', f: 3.1 }); txt(75, 18.4, 'probable', { c: '#a5a197', f: 3.1 });
+  leyenda('fig-arbol', '“web” y “web respaldo” cambiaron cada una por su lado. “web final” probablemente salió de “web respaldo”.');
+}
+
+/* ---------- Cuándo se separaron ---------- */
+{
+  const W = 128, s = lienzo('fig-separacion', W, 63);
+  const txt = (x, y, t, o = {}) => nodo(s, 'text', { x, y, 'font-size': o.f || 3.3, 'text-anchor': o.a || 'middle', 'font-weight': o.b ? 700 : 400, style: 'fill:' + (o.c || '#ece8dd') }, t);
+  const a = 40, b = 76, y = 21;
+  nodo(s, 'rect', { x: a, y: 8, width: b - a, height: 27, fill: '#141311', rx: 1 });
+  txt((a + b) / 2, 5, 'en algún momento de acá se separaron', { c: '#a5a197' });
+  nodo(s, 'path', { d: `M4 ${y}H52L62 13H122M52 ${y}L62 29H122`, fill: 'none', stroke: '#ece8dd', 'stroke-width': .8, 'stroke-linejoin': 'round' });
+  nodo(s, 'circle', { cx: a, cy: y, r: 1.7, fill: '#ece8dd' });
+  nodo(s, 'circle', { cx: b, cy: 29, r: 1.7, fill: '#ece8dd' });
+  txt(123.5, 14.1, 'A', { a: 'start', b: 1, f: 4 }); txt(123.5, 30.1, 'B', { a: 'start', b: 1, f: 4 });
+  txt(a - 2, 27, 'último archivo', { a: 'end', c: '#a5a197', f: 3 }); txt(a - 2, 30.6, 'igual y con igual fecha', { a: 'end', c: '#a5a197', f: 3 });
+  txt(b + 3, 34.6, 'primera edición que', { a: 'start', c: '#a5a197', f: 3 }); txt(b + 3, 38.2, 'la otra no tiene', { a: 'start', c: '#a5a197', f: 3 });
+  const base = 46;
+  nodo(s, 'path', { d: `M4 ${base}H${a - 1}M${a + 1} ${base}H${b - 1}M${b + 1} ${base}H122`, stroke: '#ece8dd', 'stroke-width': .5 });
+  const t = (x, l, c) => l.forEach((q, k) => txt(x, base + 5 + k * 4, q, { b: k === 0, c: k === 0 ? c : '#ece8dd', f: k ? 3.1 : 3.5 }));
+  t(21, ['Versión vieja', 'ya era así antes'], '#ece8dd');
+  t((a + b) / 2, ['No se sabe', 'te pide que mires'], '#ec8f3c');
+  t(99, ['Cambió por su lado', 'no se ofrece borrar'], '#ffd23f');
+  leyenda('fig-separacion', 'Según cuándo se editó por última vez el archivo que quedó más viejo, cae en uno de los tres tramos de abajo.');
+}
+
+/* ---------- Una foto en 64 por 64 ---------- */
+{
+  const s = lienzo('fig-foto', 128, 34);
+  /* Una escena inventada: cielo, sol, cerro y suelo, en tonos de gris */
+  const tono = (u, v) => { const cerro = .62 - .3 * Math.exp(-((u - .62) ** 2) / .03) - .14 * Math.exp(-((u - .2) ** 2) / .02); const d = Math.hypot((u - .24) * 1.33, v - .24); if (v > .82) return 96 + 22 * Math.sin(u * 60); if (v > cerro) return 70 + 60 * (v - cerro); return d < .11 ? 250 : 214 - 60 * v; };
+  const cuadro = (x, w, h, nx, ny, corre) => { for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const g = Math.max(0, Math.min(255, Math.round(tono((i + .5) / nx + corre, (j + .5) / ny)))); nodo(s, 'rect', { x: x + i * w / nx, y: 1 + j * h / ny, width: w / nx + .04, height: h / ny + .04, fill: `rgb(${g},${g},${Math.min(255, g + 8)})` }); } };
+  cuadro(0, 34.7, 26, 104, 78, 0); cuadro(46, 26, 26, 32, 32, 0); cuadro(92, 26, 26, 32, 32, .045);
+  const txt = (x, t) => nodo(s, 'text', { x, y: 31.5, 'font-size': 3.1, 'text-anchor': 'middle', style: 'fill:#a5a197' }, t);
+  txt(17.3, 'la foto'); txt(59, 'lo que se compara'); txt(105, 'la siguiente de la ráfaga');
+  leyenda('fig-foto', 'Dibujo a la mitad de detalle, 32 por 32, para que se distingan los cuadros. Los bordes del cerro caen en otro cuadro: ahí la diferencia salta.');
+}
+
+/* ---------- El grupo más chico ---------- */
+{
+  const s = lienzo('fig-alcanza', 128, 44);
+  const filas = ['11100', '11000', '40000', '01110', '00110', '00011', '00011'];
+  const w = 19, x0 = 2;
+  const txt = (x, y, t, o = {}) => nodo(s, 'text', { x, y, 'font-size': o.f || 3.4, 'text-anchor': o.a || 'middle', 'font-weight': o.b ? 700 : 400, style: 'fill:' + (o.c || '#ece8dd') }, t);
+  ['A', 'B', 'C', 'D', 'E'].forEach((t, i) => {
+    const van = t === 'A' || t === 'D';
+    nodo(s, 'rect', { x: x0 + i * w + 1, y: 7, width: w - 2, height: 30, rx: 1.2, fill: van ? '#141311' : '#2b2926' });
+    txt(x0 + (i + .5) * w, 4.5, t, { b: 1, f: 4.2 });
+    txt(x0 + (i + .5) * w, 42, van ? 'se queda' : 'sobra', { b: van, c: van ? '#ece8dd' : '#a5a197' });
+  });
+  filas.forEach((f, k) => [...f].forEach((e, i) => { if (e !== '0') banda(s, x0 + i * w + 3.6, 9.4 + k * 3.8, w - 7.2, 2, e); }));
+  ['Con A y D está cada', 'fila al menos una vez.', 'Con una sola copia,', 'ninguna llega.'].forEach((t, k) => txt(101, 15 + k * 4.4 + (k > 1 ? 3 : 0), t, { a: 'start', c: '#a5a197', f: 3.2 }));
+}
+</script>
+</body>
+</html>

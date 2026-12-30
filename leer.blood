@@ -1,0 +1,399 @@
+namespace linaje
+
+/// Si casi todo se escribió dentro de estos segundos, la fecha es la de la copia.
+pub const VENTANA_SELLO: i64 = 120
+/// Se lee de a pedazos para no llenar la memoria con un video.
+const PEDAZO: u64 = 4194304
+const RETAZO: u64 = 65536
+
+/// Carpetas que se vuelven a crear solas: no se miran, pero se avisa.
+const SALTEAR: [str; 18] = [
+    "node_modules", ".git", ".next", "__pycache__", ".venv", ".gradle", ".cache", ".turbo", ".blood",
+    ".svelte-kit", ".parcel-cache", ".pytest_cache", ".mypy_cache", "bower_components",
+    ".netlify", ".nuxt", ".output", ".angular",
+]
+/// Carpetas de resultados: solo cuentan como generadas si al lado está el proyecto que las produce.
+const RESULTADOS: [str; 4] = ["dist", "build", "out", "target"]
+const PROYECTOS: [str; 9] = [
+    "package.json", "Cargo.toml", "CMakeLists.txt", "build.gradle", "build.gradle.kts", "pyproject.toml", "setup.py",
+    "Makefile", "pom.xml",
+]
+const BASURA: [str; 3] = [".DS_Store", "Thumbs.db", "desktop.ini"]
+const BASURA_FINAL: [str; 5] = [".tsbuildinfo", ".pyc", ".swp", ".crdownload", ".part"]
+
+/// Un archivo encontrado al recorrer, todavía sin leer.
+struct Hallado {
+    completa: str,
+    ruta: str,
+    peso: u64,
+    fecha: i64,
+    enlace: bool,
+    generado: bool,
+    /// Número del archivo en el disco si tiene más de un nombre ahí mismo; 0 si no.
+    disco: u64 = 0,
+}
+
+/// Lo que dio leerlo: `.None` si no se pudo.
+@derive(Copy)
+struct Leido {
+    id: Option<git.Oid>,
+    peso: u64,
+}
+
+struct Recorrido {
+    hallados: Vec<Hallado>,
+    salteadas: Vec<str>,
+    ilegibles: Vec<str>,
+    /// Carpetas con un git propio; "" es la principal.
+    gits: Vec<str>,
+}
+
+pub fn segundos(t: std.time.Timestamp) -> i64 { t.ns / 1000000000 }
+
+fn esta(lista: [str], x: str) -> bool {
+    for l in lista { if l == x { return true } }
+    false
+}
+
+fn es_basura(nombre: str) -> bool {
+    if esta(BASURA[..], nombre) || nombre.starts_with("~$$") { return true }
+    for f in BASURA_FINAL { if nombre.ends_with(f) { return true } }
+    false
+}
+
+/// Señales de que una carpeta es una unidad que no se puede desarmar: un proyecto, una página web, un git o una base de datos.
+const DUENOS: [str; 7] = [".git", "PG_VERSION", "pyvenv.cfg", "ibdata1", ".gitignore", "index.html", "index.php"]
+
+/// La carpeta personal de alguien no es un proyecto, aunque tenga un git o un package.json perdidos.
+fn es_personal(p: str) -> bool {
+    let arriba: str = std.path.parent(p) ?? ""
+    // `/` y lo que cuelga directo de ahí; `C:/` y las carpetas de Windows, pero no `D:/Fotos`.
+    p == "/root" || arriba.ends_with("/home") || arriba.ends_with("/Users") || arriba.len() <= 1 || (p.len() <= 3 && p.contains(":"))
+        || (arriba.len() == 2 && arriba.ends_with(":") && esta(["users", "windows", "program files", "program files (x86)", "programdata"][..], std.text.lower(std.path.file_name(p) ?? "")))
+}
+
+/// El proyecto más cercano que contiene a `ruta`, sin contar a la propia ruta.
+pub fn proyecto_de(ruta: str) -> Option<str> needs { std.sys.Fs } {
+    let p: str = std.path.parent(ruta) ?? ""
+    while p != "" && p != "/" && p != "." && !es_personal(p) && !es_conocida(p) {
+        if es_paquete(std.path.file_name(p) ?? "") { return .Some(p) }
+        for d in DUENOS { if std.sys.Fs.exists("$p/$d") ?? false { return .Some(p) } }
+        for d in PROYECTOS { if std.sys.Fs.exists("$p/$d") ?? false { return .Some(p) } }
+        p = std.path.parent(p) ?? ""
+    }
+    .None
+}
+
+/// La raíz de un disco ya termina en barra.
+pub fn pegar(base: str, hijo: str) -> str {
+    if base == "" { hijo.clone() } else if hijo == "" { base.clone() } else if base.ends_with("/") { "$base$hijo" } else { "$base/$hijo" }
+}
+
+/// Carpetas que en una Mac se ven como un solo archivo: la fototeca, un proyecto de video, una aplicación.
+/// Lo de adentro lo administra su programa, y sacarle algo la arruina.
+pub fn es_paquete(nombre: str) -> bool {
+    let n: str = std.text.lower(nombre)
+    for f in [
+        ".photoslibrary", ".photolibrary", ".aplibrary", ".musiclibrary", ".tvlibrary", ".imovielibrary", ".theater", ".fcpbundle", ".logicx", ".band",
+        ".sparsebundle", ".backupbundle", ".rtfd", ".pages", ".numbers", ".key", ".lrdata", ".vmwarevm", ".pvm", ".utm", ".xcodeproj", ".xcworkspace",
+    ] { if n.ends_with(f) && n.len() > f.len() { return true } }
+    if !(std.os.target() is .MacOs) { return false }
+    for f in [".app", ".framework", ".bundle", ".plugin", ".kext", ".pkg"] { if n.ends_with(f) && n.len() > f.len() { return true } }
+    false
+}
+
+/// Lo que hay en una sola carpeta, sin entrar en las de adentro.
+struct Tramo {
+    r: Recorrido,
+    /// Carpetas que faltan mirar, y si todo lo que tienen se genera solo.
+    hijas: Vec<(str, bool)>,
+    /// Tiene bibliotecas o datos de un programa instalado.
+    programa: bool,
+}
+
+fn Recorrido.vacio() -> Recorrido { Recorrido { hallados: [], salteadas: [], ilegibles: [], gits: [] } }
+
+fn Recorrido.sumar(mut r: Recorrido, move t: Recorrido) {
+    let Recorrido { hallados, salteadas, ilegibles, gits } = move t
+    r.hallados.append_move(move hallados)
+    r.salteadas.append_move(move salteadas)
+    r.ilegibles.append_move(move ilegibles)
+    r.gits.append_move(move gits)
+}
+
+/// Archivos que solo tienen los programas instalados.
+fn es_de_programa(nombre: str) -> bool {
+    for f in [".dll", ".so", ".dylib", ".pak", ".asar"] { if nombre.ends_with(f) { return true } }
+    nombre.contains(".so.")
+}
+
+/// Mira una carpeta. `afuera` son otras copias que viven adentro de esta; con `a_la_vista` no entra en las ocultas.
+fn mirar_carpeta(base: str, rel: str, generada: bool, afuera: [str], a_la_vista: bool) -> Tramo needs { std.sys.Fs } {
+    let t = Tramo { r: Recorrido.vacio(), hijas: [], programa: false }
+    let aca: str = pegar(base, rel)
+    let lista = std.sys.Fs.list_lossless(aca) catch { std.sys.IoError { .. } => {
+        t.r.ilegibles.push(if rel == "" { "." } else { rel.clone() })
+        return t
+    } }
+    for raro in lista.invalid { t.r.ilegibles.push(pegar(rel, str.from_utf8_lossy(raro))) }
+    let proyecto: bool = false
+    let entorno: bool = false
+    for e in lista.entries {
+        if esta(PROYECTOS[..], e.name) { proyecto = true }
+        // Un entorno de Python, se llame como se llame.
+        if e.name == "pyvenv.cfg" { entorno = true }
+        if es_de_programa(e.name) { t.programa = true }
+    }
+    if entorno && rel != "" {
+        t.r.salteadas.push(rel.clone())
+        return t
+    }
+    for e in lista.entries {
+        let ruta: str = pegar(rel, e.name)
+        let completa: str = pegar(aca, e.name)
+        // La clase del listado puede faltar en algunos discos: manda lo que dice el propio archivo.
+        let s = std.sys.Fs.lstat(completa) catch { std.sys.IoError { .. } => {
+            t.r.ilegibles.push(ruta.clone())
+            continue
+        } }
+        match s.kind {
+            .Dir => {
+                if esta(afuera, completa) { continue }
+                if esta(SALTEAR[..], e.name) {
+                    if e.name != ".git" { t.r.salteadas.push(ruta.clone()) } else { t.r.gits.push(rel.clone()) }
+                    continue
+                }
+                if a_la_vista && (es_de_sistema(rel == "" || es_personal(aca), rel, e.name) || es_paquete(e.name)) {
+                    t.r.salteadas.push(ruta.clone())
+                    continue
+                }
+                t.hijas.push((ruta.clone(), generada || (proyecto && esta(RESULTADOS[..], e.name))))
+            },
+            .File | .Symlink => {
+                // `.git` como archivo apunta a un historial que está en otra carpeta.
+                if e.name == ".git" {
+                    t.r.gits.push(rel.clone())
+                    continue
+                }
+                t.r.hallados.push(Hallado {
+                    completa: completa.clone(), ruta: ruta.clone(), peso: s.len, fecha: segundos(s.modified),
+                    enlace: s.kind == .Symlink, generado: generada || es_basura(e.name),
+                    disco: if s.nlink > 1 { s.inode ^ s.inode_hi.wrapping_mul(16777619) ^ s.dev.wrapping_mul(1000003) } else { 0 },
+                })
+            },
+            .Other => { t.r.ilegibles.push(ruta.clone()) },
+        }
+    }
+    t
+}
+
+/// Carpetas donde los programas guardan lo suyo. Al buscar copias en un disco entero no aportan nada.
+/// `arriba`: está directo en lo que se pidió mirar o en la carpeta personal de alguien.
+fn es_de_sistema(arriba: bool, rel: str, nombre: str) -> bool {
+    if nombre.starts_with(".") || std.text.lower(nombre) == "$$recycle.bin" || nombre == "System Volume Information" || nombre == "site-packages" { return true }
+    if arriba && esta(["AppData", "Library", "snap", "lost+found"][..], nombre) { return true }
+    if rel == "" && std.os.target() is .Windows && esta(["Windows", "Program Files", "Program Files (x86)", "ProgramData", "PerfLogs", "Recovery"][..], nombre) { return true }
+    // Lo que bajó Go para compilar: se vuelve a bajar solo.
+    nombre == "mod" && (rel == "pkg" || rel.ends_with("/pkg"))
+}
+
+/// Recorre una carpeta sin seguir enlaces. `afuera` son otras copias que viven adentro de esta.
+fn recorrer(base: str, afuera: [str]) -> Recorrido needs { std.sys.Fs } {
+    let r = Recorrido.vacio()
+    let faltan: Vec<(str, bool)> = [("", false)]
+    while faltan.len() > 0 {
+        let (rel, generada) = faltan.pop() ?? ("", false)
+        let Tramo { r: t, hijas, .. } = mirar_carpeta(base, rel, generada, afuera, false)
+        faltan.append_move(move hijas)
+        r.sumar(move t)
+    }
+    r
+}
+
+/// Recorre un disco o una carpeta grande con todos los núcleos, sin entrar en lo oculto.
+/// El segundo resultado son las carpetas donde vive un programa.
+fn recorrer_grande(base: str) -> (Recorrido, Vec<str>) needs { std.sys.Fs, std.tasks.Tasks, linaje.Avance } {
+    let r = Recorrido.vacio()
+    let programas: Vec<str> = []
+    let nivel: Vec<(str, bool)> = [("", false)]
+    while nivel.len() > 0 && !linaje.Avance.cortado() {
+        linaje.Avance.decir("Recorriendo", r.hallados.len(), 0)
+        let tramos: Vec<Tramo> = std.tasks.par_map_dynamic(nivel.view_of(), 4) { n => mirar_carpeta(base, n.0, n.1, [], true) }
+        let sigue: Vec<(str, bool)> = []
+        let i: u64 = 0
+        for x in move tramos {
+            let Tramo { r: t, hijas, programa } = move x
+            if programa { programas.push(pegar(base, nivel[i].0)) }
+            sigue.append_move(move hijas)
+            r.sumar(move t)
+            i = i + 1
+        }
+        nivel = sigue
+    }
+    (r, programas)
+}
+
+/// Lee un archivo entero, de a pedazos, y saca su identidad.
+fn identidad(ruta: str, peso: u64) -> Leido needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd: std.os.Fd = std.sys.Fs.open(ruta, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let h = std.crypto.Sha1.new()
+    h.update("blob $peso\0")
+    let pedazo = std.bytes.Bytes.with_capacity(std.num.min(peso + 1, PEDAZO))
+    let leido: u64 = 0
+    while true {
+        pedazo.clear()
+        let n: u64 = std.sys.Fs.read_some(fd, mut pedazo)?
+        if n == 0 { break }
+        h.update(pedazo.view_of())
+        leido = leido + n
+    }
+    // Cambió de tamaño mientras se leía: la identidad no vale.
+    if leido != peso { return Leido { id: .None, peso } }
+    Leido { id: .Some(git.Oid.from_sha1(h.finish())), peso }
+}
+
+/// Un vistazo a un archivo grande: el principio, el medio y el final. Si dan distinto, son distintos; si dan igual, hay que leerlos enteros.
+fn vistazo_de(ruta: str, peso: u64) -> git.Oid needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd: std.os.Fd = std.sys.Fs.open(ruta, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let h = std.crypto.Sha1.new()
+    h.update("vistazo $peso\0")
+    let pedazo = std.bytes.Bytes.with_capacity(RETAZO)
+    for desde in [0u64, peso / 2, peso - std.num.min(peso, RETAZO)] {
+        pedazo.clear()
+        let _ = std.sys.Fs.read_at(fd, desde, RETAZO, mut pedazo)?
+        h.update(pedazo.view_of())
+    }
+    git.Oid.from_sha1(h.finish())
+}
+
+fn leer_uno(a: Hallado) -> Leido needs { std.sys.Fs } {
+    if a.enlace {
+        let destino: str = std.sys.Fs.read_link(a.completa) catch { std.sys.IoError { .. } => {
+            return Leido { id: .None, peso: 0 }
+        } }
+        return Leido { id: .Some(identidad_de(destino)), peso: destino.len() }
+    }
+    identidad(a.completa, a.peso) catch { std.sys.IoError { .. } => Leido { id: .None, peso: 0 } }
+}
+
+/// La identidad de un contenido que ya está en memoria.
+pub fn identidad_de(datos: [u8]) -> git.Oid { git.Oid.hash_object(.Sha1, .Blob, datos) }
+
+/// ¿La mitad o más se escribió en el mismo momento? Devuelve ese momento.
+pub fn sello_de(fechas: Vec<i64>) -> Option<i64> {
+    let f: Vec<i64> = fechas.clone()
+    f.sort()
+    if f.len() < 8 { return .None }
+    // La ventana más poblada, con dos índices que avanzan juntos.
+    let mejor: u64 = 0
+    let fin: i64 = 0
+    let i: u64 = 0
+    for j in 0..f.len() {
+        while f[j] - f[i] > VENTANA_SELLO { i = i + 1 }
+        if j + 1 - i > mejor {
+            mejor = j + 1 - i
+            fin = f[j]
+        }
+    }
+    if mejor * 2 >= f.len() { .Some(fin) } else { .None }
+}
+
+/// Un archivo para leer: de qué copia es y cuál de los hallados.
+@derive(Copy)
+struct Turno { copia: u64, hallado: u64 }
+
+/// Lo que se sabe de una carpeta antes de leer sus archivos.
+struct Vistazo { r: Recorrido, historia: Historia }
+
+fn dar_vistazo(base: str, todas: Vec<str>) -> Vistazo needs { std.sys.Fs } {
+    let r = recorrer(base, todas.view_of())
+    let historia: Historia = leer_historia(base, r.gits)
+    Vistazo { r, historia }
+}
+
+/// Lee las carpetas que se van a comparar. Solo lee: no cambia nada.
+/// Un archivo que por su tamaño no puede tener un gemelo en otra copia no se lee, salvo que se pida `todo`.
+pub fn leer_copias(nombres: Vec<str>, bases: Vec<str>, todo: bool) -> Vec<Copia> needs { std.sys.Fs, std.tasks.Tasks } {
+    let v: Vec<Vistazo> = std.tasks.par_map_dynamic(bases.view_of(), 1) { b => dar_vistazo(b, bases) }
+    cuidar_guardados(bases, mut v)
+    // En qué copia aparece cada tamaño; `REPETIDO` si es en más de una.
+    let pesos: Map<u64, u64> = Map.new()
+    let gits: u64 = 0
+    for c in 0..v.len() {
+        if v[c].historia.hay { gits = gits + 1 }
+        for a in v[c].r.hallados {
+            if a.enlace || a.generado { continue }
+            let _ = pesos.update_or_insert(a.peso, { => c }, { mut x => { if x != c { x = REPETIDO } } })
+        }
+    }
+    let turnos: Vec<Turno> = []
+    for c in 0..v.len() {
+        // El contenido también puede estar guardado en el git de otra copia, y ahí no se sabe cuánto pesa.
+        let otro_git: bool = gits > (if v[c].historia.hay { 1u64 } else { 0u64 })
+        for i in 0..v[c].r.hallados.len() {
+            let a = v[c].r.hallados[i]
+            if todo || a.enlace || a.peso == 0 || (!a.generado && (otro_git || (pesos.get(a.peso) ?? 0) == REPETIDO)) {
+                turnos.push(Turno { copia: c, hallado: i })
+            }
+        }
+    }
+    let leidos: Vec<Leido> = std.tasks.par_map_dynamic(turnos.view_of(), 8) { t => leer_uno(v[t.copia].r.hallados[t.hallado]) }
+    let por: Map<(u64, u64), Leido> = Map.new()
+    for i in 0..turnos.len() { por.insert((turnos[i].copia, turnos[i].hallado), leidos[i]) }
+    [armar_copia(nombres[c], bases[c], c, v[c], por) for c in 0..v.len()]
+}
+
+const REPETIDO: u64 = 18446744073709551615
+
+/// Una carpeta `dist` que alguien guardó en git no es descartable: puede estar hecha a mano.
+/// Si una copia la cuida, se la cuida en todas.
+fn cuidar_guardados(bases: Vec<str>, mut v: Vec<Vistazo>) needs { std.sys.Fs } {
+    let cuidadas: Set<str> = Set.new()
+    for c in 0..v.len() {
+        let .Some(k) = v[c].historia.cabeza else { continue }
+        let hay: bool = false
+        for a in v[c].r.hallados { if a.generado && !es_basura(std.path.file_name(a.ruta) ?? "") { hay = true } }
+        if !hay { continue }
+        let foto: Map<str, git.Oid> = foto_de(bases[c], k) catch { _ => Map.new() }
+        for a in v[c].r.hallados { if a.generado && foto.contains(a.ruta) { cuidadas.insert(a.ruta.clone()) } }
+    }
+    if cuidadas.len() == 0 { return }
+    for c in 0..v.len() {
+        for i in 0..v[c].r.hallados.len() { if cuidadas.contains(v[c].r.hallados[i].ruta) { v[c].r.hallados[i].generado = false } }
+    }
+}
+
+fn armar_copia(nombre: str, base: str, c: u64, v: Vistazo, leidos: Map<(u64, u64), Leido>) -> Copia needs { std.sys.Fs } {
+    let archivos: Vec<Archivo> = []
+    let ilegibles: Vec<str> = v.r.ilegibles.clone()
+    let fechas: Vec<i64> = []
+    for i in 0..v.r.hallados.len() {
+        let a = v.r.hallados[i]
+        let peso: u64 = a.peso
+        let id: git.Oid = identidad_de("\0sin leer\0$c\0${a.ruta}")
+        let leido: Option<Leido> = leidos.get_cloned((c, i))
+        if leido is .Some(l) {
+            let .Some(o) = l.id else {
+                ilegibles.push(a.ruta.clone())
+                continue
+            }
+            id = o
+            peso = l.peso
+        }
+        if !a.generado && !a.enlace { fechas.push(a.fecha) }
+        archivos.push(Archivo {
+            ruta: a.ruta.clone(), peso, fecha: a.fecha, id, enlace: a.enlace, generado: a.generado, sin_leer: leido is .None,
+        })
+    }
+    archivos.sort_by { a, b => a.ruta.cmp(b.ruta) }
+    ilegibles.sort()
+    let salteadas: Vec<str> = v.r.salteadas.clone()
+    salteadas.sort()
+    let sello = sello_de(fechas)
+    Copia {
+        nombre: nombre.clone(), base: base.clone(), archivos, salteadas, ilegibles,
+        fechas_sirven: sello is .None, sello: sello ?? 0, gits: v.r.gits.clone(), parte_de: proyecto_de(base), historia: v.historia.clone(),
+    }
+}

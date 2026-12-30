@@ -1,0 +1,2002 @@
+Los textos de Linaje en inglés. Arriba el español tal como está en el código, abajo su traducción.
+{1}, {2}... son los datos que se calculan: se pueden cambiar de orden. Después de tocar esto hay que
+correr python3 herramientas/generar.py. Un texto que se traduce distinto en un archivo lleva su nombre adelante.
+
+# clases
+
+|copias|
+|copies|
+
+|copia|
+|copy|
+
+|main.blood: todo|
+|all|
+
+|main.blood: carpetas|
+|folders|
+
+|main.blood: documentos|
+|documents|
+
+|main.blood: fotos|
+|photos|
+
+|main.blood: otros|
+|others|
+
+|Todo|
+|All|
+
+|Carpetas|
+|Folders|
+
+|Documentos|
+|Documents|
+
+|Fotos|
+|Photos|
+
+|Videos y música|
+|Videos and music|
+
+|Instaladores y otros|
+|Installers and others|
+
+# avance, buscar, grupos
+
+|{1}: {2} de {3}|
+|{1}: {2} of {3}|
+
+|archivo|
+|file|
+
+|archivos|
+|files|
+
+|Buscando gemelos|
+|Looking for twins|
+
+|Comprobando megas|
+|Checking megabytes|
+
+|Leyendo documentos y fotos|
+|Reading documents and photos|
+
+|Mirando fotos|
+|Looking at photos|
+
+|Comparando grupos|
+|Comparing groups|
+
+|Recorriendo|
+|Walking the folders|
+
+|Sobra|
+|Extra|
+
+|Queda|
+|Keep|
+
+|Mirala|
+|Check|
+
+|copiada el|
+|copied|
+
+|último cambio|
+|last changed|
+
+|sin fechas|
+|no dates|
+
+# contar
+
+|contar.blood: .|
+|,|
+
+|{1},{2} GB|
+|{1}.{2} GB|
+
+|ene|
+|Jan|
+
+|feb|
+|Feb|
+
+|mar|
+|Mar|
+
+|abr|
+|Apr|
+
+|may|
+|May|
+
+|jun|
+|Jun|
+
+|jul|
+|Jul|
+
+|ago|
+|Aug|
+
+|sep|
+|Sep|
+
+|oct|
+|Oct|
+
+|nov|
+|Nov|
+
+|dic|
+|Dec|
+
+| e |
+| and |
+
+| y |
+| and |
+
+|solo está acá|
+|exists only here|
+
+|más nuevo que {1}|
+|newer than {1}|
+
+|más nueva que la de {1}|
+|newer than the one in {1}|
+
+|versión vieja de {1}|
+|old version of {1}|
+
+|versión vieja de la de {1}|
+|old version of the one in {1}|
+
+|distinto de {1}|
+|different from {1}|
+
+|distinta de la de {1}|
+|different from the one in {1}|
+
+|igual que en {1}; solo cambia la forma de guardar los acentos|
+|same as in {1}; only the text encoding changes|
+
+|igual que en {1}; solo cambian espacios o saltos de línea|
+|same as in {1}; only spaces or line breaks change|
+
+|dice lo mismo que {1}, que además se puede editar|
+|says the same as {1}, which can also be edited|
+
+|{1} dice lo mismo, pero es un PDF: este es el que se puede editar|
+|{1} says the same, but it is a PDF: this is the one you can edit|
+
+|más nuevo que {1}, aunque dicen lo mismo; {2}|
+|newer than {1}, although they say the same; {2}|
+
+|dice lo mismo que {1}; {2}|
+|says the same as {1}; {2}|
+
+|la misma foto está en {1}, en igual o mejor tamaño|
+|the same photo is in {1}, at the same size or better|
+
+|{1}: le sacaron partes|
+|{1}: some parts were removed|
+
+|{1}; todo lo que dice sigue allá|
+|{1}; everything it says is still there|
+
+|todo lo que dice está en {1}|
+|everything it says is in {1}|
+
+|; {1} allá|
+|; {1} there|
+
+|1 renglón no está|
+|1 line is not|
+
+|{1} renglones no están|
+|{1} lines are not|
+
+|la de {1} es más nueva, pero esta también cambió por su lado{2}|
+|the one in {1} is newer, but this one also changed on its own{2}|
+
+|por la fecha parece más {1}{2}|
+|going by the date it looks {1}{2}|
+
+|viejo que {1}|
+|older than {1}|
+
+|vieja que la de {1}|
+|older than the one in {1}|
+
+|la misma foto que en {1}, pero esta es más grande o conserva los datos de la cámara|
+|the same photo as in {1}, but this one is larger or keeps the camera data|
+
+|{1}, y no sé cuál es más {2}{3}|
+|{1}, and I can't tell which is {2}{3}|
+
+|contar.blood: nuevo|
+|newer|
+
+|contar.blood: nueva|
+|newer|
+
+|. Allá se llama {1}|
+|. Over there it is called {1}|
+
+|. Allá|
+|. Over there|
+
+|contar.blood: lo|
+|it|
+
+|contar.blood: la|
+|it|
+
+|No {1} borres: es parte de {2}, que puede necesitar{3}|
+|Don't delete {1}: it is part of {2}, which may need {3}|
+
+|Quedate con {1}, o con {2}{3}|
+|Keep {1}, or {2}{3}|
+
+|este|
+|this one|
+
+|esta|
+|this one|
+
+| si no querés versiones viejas|
+| if you don't need old versions|
+
+|No tiene nada adentro|
+|It is empty|
+
+|Podés borrar{1} si te quedás con {2}|
+|You can delete {1} if you keep {2}|
+
+|Parece una versión vieja, pero {1} antes de borrarla|
+|Looks like an old version, but {1} before deleting it|
+
+|archivo puede tener un cambio propio: miralo|
+|file may have its own changes: look at it|
+
+|archivos pueden tener cambios propios: miralos|
+|files may have their own changes: look at them|
+
+|Por la fecha parece una versión vieja, pero no puedo leer lo que dice: abrilo antes de borrarlo|
+|Going by the date it looks like an old version, but I can't read what it says: open it before deleting it|
+
+|Parece una versión vieja: antes de borrar{1}, mirá {2} en {3}|
+|Looks like an old version: before deleting {1}, look at {2} in {3}|
+
+|el renglón que falta|
+|the line missing|
+
+|los {1} renglones que faltan|
+|the {1} lines missing|
+
+|Podés borrar{1} si te quedás con {2} y no querés versiones viejas|
+|You can delete {1} if you keep {2} and don't need old versions|
+
+|No {1} borres todavía|
+|Don't delete {1} yet|
+
+|no lo pude leer|
+|I could not read it|
+
+|archivo existe solo acá|
+|file exists only here|
+
+|archivos existen solo acá|
+|files exist only here|
+
+|archivo tiene acá su versión más nueva|
+|file has its newest version here|
+
+|archivos tienen acá su versión más nueva|
+|files have their newest version here|
+
+|archivo cambió acá y también en otra copia|
+|file changed here and also in another copy|
+
+|archivos cambiaron acá y también en otra copia|
+|files changed here and also in another copy|
+
+|commit de git está solo acá|
+|git commit is only here|
+
+|commits de git están solo acá|
+|git commits are only here|
+
+|No pude leer todo su historial de git|
+|I could not read all of its git history|
+
+|No pude leer {1}|
+|I could not read {1}|
+
+|archivo o carpeta|
+|file or folder|
+
+|archivos o carpetas|
+|files or folders|
+
+|archivo es distinto y no sé cuál versión es más nueva|
+|file is different and I can't tell which version is newer|
+
+|archivos son distintos y no sé cuál versión es más nueva|
+|files are different and I can't tell which version is newer|
+
+|archivo parece una versión vieja, pero solo lo dice la fecha|
+|file looks like an old version, but only the date says so|
+
+|archivos parecen versiones viejas, pero solo lo dice la fecha|
+|files look like old versions, but only the date says so|
+
+|archivo es una versión vieja de otro que siguió cambiando|
+|file is an old version of one that kept changing|
+
+|archivos son versiones viejas de otros que siguieron cambiando|
+|files are old versions of others that kept changing|
+
+|al menos |
+|at least |
+
+|Quedate con {1}.|
+|Keep {1}.|
+
+|No perdés nada, y borrar el resto libera {1}.|
+|You lose nothing, and deleting the rest frees {1}.|
+
+|No perdés nada, y borrar el resto libera {1}. Por las fechas alcanzaría con {2}, pero mirá antes qué le falta.|
+|You lose nothing, and deleting the rest frees {1}. Going by the dates {2} would be enough, but first look at what is missing there.|
+
+|parecen lo último|
+|look like the latest|
+
+|parece el último|
+|looks like the latest|
+
+|parece la última|
+|looks like the latest|
+
+|Lo dicen solo las fechas. Antes de borrar el resto, mirá qué le falta.|
+|Only the dates say so. Before deleting the rest, look at what is missing.|
+
+|Lo demás es lo mismo, en menor calidad o en otro formato.|
+|The rest is the same thing, in lower quality or another format.|
+
+|Ahí está lo último de todo; lo demás son versiones viejas.|
+|The latest of everything is there; the rest are old versions.|
+
+|Ahí está lo último de todo. Lo demás guarda versiones viejas que no están en ningún otro lado.|
+|The latest of everything is there. The rest holds old versions that exist nowhere else.|
+
+| Para no perder ni eso, quedate con {1} y se liberan {2}.|
+| To keep even those, hold on to {1} and free {2}.|
+
+|{1} Borrarlo libera {2}.{3}|
+|{1} Deleting the rest frees {2}.{3}|
+
+|No borres ninguno.|
+|Don't delete any.|
+
+|No borres ninguna.|
+|Don't delete any.|
+
+|Hay partes de un proyecto.|
+|Some are parts of a project.|
+
+|Los dos tienen algo que el otro no.|
+|Each has something the other doesn't.|
+
+|Todos tienen algo que los demás no.|
+|Each has something the others don't.|
+
+|Las dos tienen algo que la otra no.|
+|Each has something the other doesn't.|
+
+|Todas tienen algo que las demás no.|
+|Each has something the others don't.|
+
+|(una versión anterior que no está acá)|
+|(an earlier version that isn't here)|
+
+|(un estado del {1} del que no quedó copia)|
+|(a state from {1} with no copy left)|
+
+|(un estado anterior del que no quedó copia)|
+|(an earlier state with no copy left)|
+
+|, idénticas|
+|, identical|
+
+|  (copiada el {1})|
+|  (copied {1})|
+
+|  (último cambio: {1})|
+|  (last changed {1})|
+
+|  (sin fechas)|
+|  (no dates)|
+
+|  probable|
+|  probably|
+
+|contar.blood: igual|
+|identical|
+
+|contar.blood: iguales|
+|identical|
+
+|en git|
+|in git|
+
+|contar.blood: viejo|
+|old|
+
+|contar.blood: viejos|
+|old|
+
+|con algo propio|
+|with something of its own|
+
+|De la más vieja a la más nueva|
+|From oldest to newest|
+
+|\n  No sé cuál vino primero: {1} o {2}.\n|
+|\n  I can't tell which came first: {1} or {2}.\n|
+
+|\n  {1} no se parecen.\n|
+|\n  {1} are not alike.\n|
+
+|\n  {1} casi no comparten archivos: no parecen copias.\n|
+|\n  {1} share almost no files: they don't look like copies.\n|
+
+|/ ({1} archivos)|
+|/ ({1} files)|
+
+|      no pude leer {1}\n|
+|      could not read {1}\n|
+
+|      y {1} más (agregá --todo para verlos)\n|
+|      and {1} more (add --all to see them)\n|
+
+|    No cuento {1}.\n|
+|    Not counting {1}.\n|
+
+|archivo que se genera solo|
+|file that is generated automatically|
+
+|archivos que se generan solos|
+|files that are generated automatically|
+
+| y {1} más|
+| and {1} more|
+
+|    No miré {1}{2}, porque se vuelven a crear solas.\n|
+|    I skipped {1}{2}, because they are created again automatically.\n|
+
+|En resumen|
+|In short|
+
+# datos
+
+|{1} unir|
+|{1} merge|
+
+| --en {1}|
+| --into {1}|
+
+|{1}-unida|
+|{1}-merged|
+
+# dibujo
+
+|carpeta personal|
+|home folder|
+
+|no|
+|no|
+
+|elegir|
+|choose|
+
+|seguir|
+|continue|
+
+|borrar|
+|clear|
+
+|salir|
+|quit|
+
+|flechas|
+|arrows|
+
+|moverse|
+|move|
+
+|cortar|
+|stop|
+
+|dibujo.blood: listo|
+|done|
+
+|sacar el filtro|
+|remove the filter|
+
+|espacio|
+|space|
+
+|volver|
+|back|
+
+|volver sin tocar nada|
+|go back, change nothing|
+
+|No encuentro esa carpeta.|
+|I can't find that folder.|
+
+|No hay nada con ese nombre. Para una carpeta, escribí su ruta: ~/ o /|
+|Nothing with that name. For a folder, type its path: ~/ or /|
+
+|grupo de copias|
+|group of copies|
+
+|grupos de copias|
+|groups of copies|
+
+|Podés recuperar {1}. |
+|You can get back {1}. |
+
+|Miré {1}{2}.|
+|Looked at {1}{2}.|
+
+|, {1} no los pude leer|
+|, {1} could not be read|
+
+|Otros|
+|Others|
+
+|Nada con ese nombre.|
+|Nothing with that name.|
+
+|        Son {1} en total: comparé las primeras {2}.|
+|        There are {1} in all: I compared the first {2}.|
+
+|        enter para ver el resto|
+|        enter to see the rest|
+
+|sigue abajo|
+|more below|
+
+|\n  Las carpetas que ya tenés no se tocan, ningún archivo se pisa y se puede deshacer.\n|
+|\n  Your existing folders stay as they are, no file is overwritten, and it can be undone.\n|
+
+# limpieza
+
+|ya no está|
+|it is gone|
+
+|es la única que queda|
+|it is the only one left|
+
+|adentro está otra de las copias|
+|another of the copies is inside it|
+
+|es la misma vista por otro camino: borrar una borra las dos|
+|it is the same one seen through another path: deleting one deletes both|
+
+|no la pude volver a leer|
+|I could not read it again|
+
+|hay que mirarla antes|
+|it needs a look first|
+
+|ahora tiene algo que las otras no|
+|it now has something the others don't|
+
+# main
+
+|Linaje: una prueba de ADN para tus archivos.
+
+  linaje                         abre la pantalla: elegís con las flechas qué hacer
+
+Buscar lo que está repetido (solo mira)
+  linaje todo [LUGAR]            todo junto; sin LUGAR, tu carpeta personal
+  linaje documentos [LUGAR]      Word, Excel, PDF, texto, aunque cambie el nombre
+  linaje fotos [LUGAR]           también la misma foto en otro tamaño
+  linaje videos [LUGAR]          videos y música
+  linaje carpetas [LUGAR]        carpetas copiadas enteras
+  linaje otros [LUGAR]           instaladores, comprimidos y demás
+  LUGAR es una carpeta, o descargas, documentos, escritorio, imagenes, videos, musica
+
+Comparar
+  linaje COPIA COPIA...          cuál salió de cuál y qué se pierde al borrar cada una
+  linaje unir CARPETA... --en NUEVA   junta en una carpeta nueva lo que está repartido
+
+Cambiar algo (siempre pregunta antes)
+  linaje limpiar [TIPO] [LUGAR]  va copia por copia y manda a la papelera las que digas
+  linaje limpiar COPIA COPIA...  lo mismo con copias que ya conocés
+  linaje ordenar [LUGAR]         los archivos sueltos, a carpetas por tipo; sin LUGAR, Descargas
+  linaje deshacer                devuelve a su lugar lo último que se limpió u ordenó
+
+Opciones
+  --html INFORME.html   guarda el informe para verlo en el navegador
+  --json                los mismos datos, para usarlos desde otro programa
+  --todo                muestra todo, sin resumir
+  --si                  ordenar o deshacer sin preguntar
+  --principal NOMBRE    al unir, cuál manda (si no, la editada más recientemente)
+  --mezclar             al unir, pone lo de las otras copias en su lugar y no aparte
+  --idioma en           en inglés, y queda así; con es vuelve al español
+|
+|Linaje: a DNA test for your files.
+
+  linaje                         opens the screen: choose what to do with the arrows
+
+Look for what is repeated (only looks)
+  linaje all [PLACE]             everything; without PLACE, your home folder
+  linaje documents [PLACE]       Word, Excel, PDF, text, even if renamed
+  linaje photos [PLACE]          also the same photo at another size
+  linaje videos [PLACE]          videos and music
+  linaje folders [PLACE]         folders copied whole
+  linaje others [PLACE]          installers, archives and the rest
+  PLACE is a folder, or downloads, documents, desktop, pictures, videos, music
+
+Compare
+  linaje COPY COPY...            which came from which, and what is lost by deleting each one
+  linaje merge FOLDER... --into NEW   gathers in a new folder what is spread around
+
+Change something (always asks first)
+  linaje clean [TYPE] [PLACE]    goes copy by copy and sends the ones you say to the trash
+  linaje clean COPY COPY...      the same with copies you already know
+  linaje tidy [PLACE]            loose files, into folders by type; without PLACE, Downloads
+  linaje undo                    puts back the last thing that was cleaned or tidied
+
+Options
+  --html REPORT.html    saves the report to see it in the browser
+  --json                the same data, to use it from another program
+  --all                 shows everything, without shortening
+  --yes                 tidy or undo without asking
+  --main NAME           when merging, which one rules (if not, the most recently edited)
+  --mix                 when merging, puts what the other copies have in its place, not apart
+  --lang es             in Spanish, and it stays that way; en goes back to English
+|
+
+|Falta decir qué va después de {1}.|
+|Something is missing after {1}.|
+
+|No conozco la opción {1}.|
+|I don't know the option {1}.|
+
+|Falta decir qué hacer.|
+|Tell me what to do.|
+
+|Puedo buscar en una carpeta por vez.|
+|I can search one folder at a time.|
+
+|Puedo ordenar una carpeta por vez.|
+|I can tidy one folder at a time.|
+
+|Deshacer va solo: devuelve lo último que se hizo.|
+|Undo goes alone: it puts back the last thing that was done.|
+
+|Necesito al menos dos copias para unir.|
+|I need at least two copies to merge.|
+
+|Puedo comparar hasta {1} a la vez.|
+|I can compare up to {1} at a time.|
+
+|--html y --json son para comparar o buscar copias.|
+|--html and --json are for comparing or searching copies.|
+
+|Decime con --en dónde armar la carpeta nueva.|
+|Tell me with --into where to build the new folder.|
+
+|--en, --principal y --mezclar son para unir.|
+|--into, --main and --mix are for merging.|
+
+|--si es para ordenar o deshacer. Limpiar siempre pregunta.|
+|--yes is for tidy or undo. Clean always asks.|
+
+|{1}\nPara ver cómo se usa: linaje --ayuda|
+|{1}\nTo see how it is used: linaje --help|
+
+|No encuentro {1}.|
+|I can't find {1}.|
+
+|{1} está dos veces: es la misma carpeta.|
+|{1} is there twice: it is the same folder.|
+
+|{1} ya existe y no es un informe de Linaje: no lo piso.|
+|{1} already exists and is not a Linaje report: I won't overwrite it.|
+
+|{1} no es una carpeta.|
+|{1} is not a folder.|
+
+|Mezclaste carpetas con archivos: comparalos por separado.|
+|You mixed folders and files: compare them separately.|
+
+|Unir es para carpetas.|
+|Merge is for folders.|
+
+|Leyendo {1}...|
+|Reading {1}...|
+
+|Comparando...|
+|Comparing...|
+
+|\nInforme guardado en {1}\n|
+|\nReport saved in {1}\n|
+
+|Limpiar pregunta copia por copia: usalo desde una terminal.|
+|Clean asks copy by copy: use it from a terminal.|
+
+|No hay ninguna copia que se pueda sacar sin mirarla antes.\n|
+|There is no copy that can go without a look first.\n|
+
+|Hay {1}. Las que digas van a la papelera; nada se borra para siempre.\n|
+|There are {1}. The ones you say go to the trash; nothing is deleted for good.\n|
+
+|copia que sobra|
+|extra copy|
+
+|copias que sobran|
+|extra copies|
+
+|  [{1} de {2}] ¿A la papelera? s = sí, n = no, g = dejar este grupo, q = terminar: |
+|  [{1} of {2}] To the trash? y = yes, n = no, g = leave this group, q = stop: |
+
+|         No la moví: {1}.\n|
+|         I did not move it: {1}.\n|
+
+|\nNo moví nada.\n|
+|\nI moved nothing.\n|
+
+|\n{1} a la papelera ({2}). El espacio se recupera al vaciarla.\n{3}\n|
+|\n{1} to the trash ({2}). You get the space back when you empty it.\n{3}\n|
+
+|Si te arrepentís: linaje deshacer|
+|If you change your mind: linaje undo|
+
+|copia fue|
+|copy went|
+
+|copias fueron|
+|copies went|
+
+|\nNo moví nada: contestá desde una terminal o agregá --si.|
+|\nI moved nothing: answer from a terminal or add --yes.|
+
+|\n¿Los ordeno? s = sí, n = no: |
+|\nTidy them? y = yes, n = no: |
+
+|No moví nada.\n|
+|I moved nothing.\n|
+
+|\nListo: {1}. Si te arrepentís: linaje deshacer\n|
+|\nDone: {1}. If you change your mind: linaje undo\n|
+
+|archivo ordenado|
+|file tidied|
+
+|archivos ordenados|
+|files tidied|
+
+|El {1} {2} {3}.|
+|{3} {2} on {1}.|
+
+|se ordenó|
+|was tidied|
+
+|se ordenaron|
+|were tidied|
+
+|El {1} {2} a la papelera {3}.|
+|{3} {2} to the trash on {1}.|
+
+|fue|
+|went|
+
+|fueron|
+|went|
+
+|No hay nada para deshacer.\n|
+|There is nothing to undo.\n|
+
+|  y {1} más\n|
+|  and {1} more\n|
+
+|No moví nada: contestá desde una terminal o agregá --si.|
+|I moved nothing: answer from a terminal or add --yes.|
+
+|¿Los devuelvo a su lugar? s = sí, n = no: |
+|Put them back? y = yes, n = no: |
+
+|Listo: {1} a su lugar.\n|
+|Done: {1} put back.\n|
+
+|Listo: {1} a su lugar.|
+|Done: {1} put back.|
+
+|cosa volvió|
+|item|
+
+|cosas volvieron|
+|items|
+
+|{1} ya existe. Elegí una carpeta nueva.|
+|{1} already exists. Choose a new folder.|
+
+|No existe la carpeta donde querés armar {1}.|
+|The folder where you want to build {1} does not exist.|
+
+|La carpeta nueva no puede estar adentro de {1}.|
+|The new folder can't be inside {1}.|
+
+|{1} no es ninguna de las copias.|
+|{1} is not one of the copies.|
+
+|Juntando todo en {1}...|
+|Gathering everything in {1}...|
+
+|Listo: {1}\n|
+|Done: {1}\n|
+
+|  Es {1}, con {2}.\n|
+|  It is {1}, with {2}.\n|
+
+|en su lugar cuando estaba libre, y si no en \"{1}\"|
+|in their place when it was free, otherwise in \"{1}\"|
+
+|en \"{1}\"|
+|in \"{1}\"|
+
+|  {1} de las otras copias: {2}.\n|
+|  {1} from the other copies: {2}.\n|
+
+|archivo venía|
+|file came|
+
+|archivos venían|
+|files came|
+
+|  Volví a leer todo lo copiado y es idéntico a las originales.\n|
+|  I read everything back and it is identical to the originals.\n|
+
+|  Las originales siguen donde estaban.\n|
+|  The originals are still where they were.\n|
+
+|\n  OJO: esto no llegó bien. No borres las originales:\n|
+|\n  WARNING: this did not arrive well. Don't delete the originals:\n|
+
+|Miré {1} en {2}.\n|
+|Looked at {1} in {2}.\n|
+
+|No pude leer {1}{2}.\n|
+|I couldn't read {1}{2}.\n|
+
+|  Son {1} en total; comparé hasta {2}.\n|
+|  There are {1} in all; I compared up to {2}.\n|
+
+|Para ver el detalle: {1}{2}|
+|To see the details: {1}{2}|
+
+|\nNo encontré copias.\n|
+|\nI found no copies.\n|
+
+|\nY {1} (agregá --todo para verlos).\n|
+|\nAnd {1} (add --all to see them).\n|
+
+|grupo más|
+|more group|
+
+|grupos más|
+|more groups|
+
+|\nAdemás hay {1}: {2} carpetas\n|
+|\nThere are also {1}: {2} folders\n|
+
+|grupo de carpetas copiadas enteras|
+|group of folders copied whole|
+
+|grupos de carpetas copiadas enteras|
+|groups of folders copied whole|
+
+|Sin perder nada podés liberar {1}.|
+|You can free {1} without losing anything.|
+
+|Ninguna copia sobra del todo: cada una tiene algo que las demás no.|
+|No copy is entirely extra: each has something the others don't.|
+
+| Si no te importan las versiones viejas, podés liberar {1}.|
+| If you don't mind losing old versions, you can free {1}.|
+
+|  Para verlo en el navegador: {1} {2}{3} --html copias.html\n|
+|  To see it in the browser: {1} {2}{3} --html copies.html\n|
+
+# movimientos
+
+|ya hay algo en {1}|
+|there is already something in {1}|
+
+|no tengo permiso|
+|I don't have permission|
+
+|ya hay algo con ese nombre|
+|there is already something with that name|
+
+|está en otro disco|
+|it is on another disk|
+
+|el sistema no me dejó|
+|the system did not let me|
+
+|{1} está en la papelera del sistema: restauralo desde ahí.|
+|{1} is in the system trash: restore it from there.|
+
+|{1} ya no está donde lo dejé.|
+|{1} is no longer where I left it.|
+
+|No pude devolver {1}: {2}. Está en {3}|
+|I could not put {1} back: {2}. It is in {3}|
+
+|No pude anotar que esto ya se deshizo.|
+|I could not write down that this was already undone.|
+
+# ordenar
+
+|No puedo abrir {1}.|
+|I can't open {1}.|
+
+|Ahí vive un programa: moverle archivos lo puede romper.|
+|A program lives there: moving its files may break it.|
+
+|Eso es parte de un proyecto: moverle archivos lo puede romper.|
+|That is part of a project: moving its files may break it.|
+
+|No pude crear {1}: {2}.|
+|I could not create {1}: {2}.|
+
+|No pude anotar los cambios para poder deshacerlos, así que no moví nada más.|
+|I could not write down the changes to be able to undo them, so I moved nothing else.|
+
+|{1} quedó donde estaba: {2}.|
+|{1} stayed where it was: {2}.|
+
+|En {1} no hay nada para ordenar.\n|
+|There is nothing to tidy in {1}.\n|
+
+|En {1} hay {2} acá:\n|
+|In {1} there are {2} here:\n|
+
+|archivo suelto que iría|
+|loose file that would go|
+
+|archivos sueltos que irían|
+|loose files that would go|
+
+| (carpeta nueva)|
+| (new folder)|
+
+|y {1} más|
+|and {1} more|
+
+|{1}: ya hay uno igual en su lugar.|
+|{1}: there is already an identical one in its place.|
+
+|{1}: otro programa los puede estar necesitando ahí.|
+|{1}: another program may need them there.|
+
+|{1}: no sé qué son.|
+|{1}: I don't know what they are.|
+
+|\n  Quedan donde están:\n|
+|\n  These stay where they are:\n|
+
+|{1} y {2} más|
+|{1} and {2} more|
+
+# Al ordenar se crea la primera carpeta de cada par si no hay ninguna: en inglés va primero la otra.
+
+|ordenar.blood: Documentos|
+|Documents|
+
+|ordenar.blood: Documents|
+|Documentos|
+
+|ordenar.blood: Imágenes|
+|Pictures|
+
+|ordenar.blood: Pictures|
+|Imágenes|
+
+|ordenar.blood: Música|
+|Music|
+
+|ordenar.blood: Music|
+|Música|
+
+|ordenar.blood: Comprimidos|
+|Archives|
+
+|ordenar.blood: Archives|
+|Comprimidos|
+
+|ordenar.blood: Programas|
+|Programs|
+
+|ordenar.blood: Programs|
+|Programas|
+
+|ordenar.blood: Código|
+|Code|
+
+|ordenar.blood: Code|
+|Código|
+
+# pantalla
+
+|carpetas, documentos, fotos, videos y lo demás|
+|folders, documents, photos, videos and the rest|
+
+|las que están copiadas enteras|
+|the ones copied whole|
+
+|aunque les hayas cambiado el nombre|
+|even if you renamed them|
+
+|también la misma foto en otro tamaño|
+|also the same photo at another size|
+
+|archivos idénticos|
+|identical files|
+
+|programas, comprimidos y lo demás|
+|programs, archives and the rest|
+
+|Todo lo mío|
+|Everything of mine|
+
+|Otra carpeta|
+|Another folder|
+
+|Ordenar {1}|
+|Tidy {1}|
+
+|lo suelto, a Documentos, Imágenes...|
+|loose files, to Documents, Pictures...|
+
+|Deshacer lo último|
+|Undo the last change|
+
+|Ayuda|
+|Help|
+
+|English|
+|Español|
+
+|use Linaje in English|
+|usar Linaje en español|
+
+|Salir|
+|Quit|
+
+|{1} en {2}|
+|{1} in {2}|
+
+|Buscar copias en {1}|
+|Look for copies in {1}|
+
+|de todo tipo|
+|of every kind|
+
+|Con esta carpeta|
+|With this folder|
+
+|sus archivos sueltos, por tipo|
+|its loose files, by type|
+
+|Entrar en|
+|Go into|
+
+|Empezando|
+|Starting|
+
+|Buscando copias|
+|Looking for copies|
+
+|{1}: buscando copias|
+|{1}: looking for copies|
+
+|Mirando {1}|
+|Looking at {1}|
+
+|¿Devolver todo a su lugar?|
+|Put everything back?|
+
+|Devolver|
+|Put back|
+
+|Acá no hay ninguna que sobre seguro. Entrá con Enter para ver por qué.|
+|None of these is surely extra. Press Enter to see why.|
+
+|¿Mandar {1} a la papelera?|
+|Send {1} to the trash?|
+
+|A la papelera|
+|To the trash|
+
+|Comparando {1}|
+|Comparing {1}|
+
+|Cortado.|
+|Stopped.|
+
+|Ordenando {1}|
+|Tidying {1}|
+
+|Moviendo a la papelera|
+|Moving to the trash|
+
+|Devolviendo|
+|Putting back|
+
+|Abriendo la carpeta...|
+|Opening the folder...|
+
+|Armando el informe|
+|Building the report|
+
+|{1} a la papelera: {2}. {3}|
+|{1} to the trash: {2}. {3}|
+
+|Se puede deshacer desde el inicio.|
+|You can undo it from the start screen.|
+
+|Se recupera desde ahí.|
+|You can restore it from there.|
+
+|Si te arrepentís, se recupera desde la papelera.|
+|If you change your mind, restore it from the trash.|
+
+|Estas quedaron donde estaban|
+|These stayed where they were|
+
+|Entendido|
+|Got it|
+
+|Pero hubo algo|
+|But something happened|
+
+|No se pudo|
+|It did not work|
+
+|otra sección|
+|next section|
+
+|marcar varias|
+|mark several|
+
+|buscar por nombre|
+|search by name|
+
+|subir y bajar|
+|scroll|
+
+|¿Qué querés hacer?|
+|What do you want to do?|
+
+|¿Dónde busco?|
+|Where should I look?|
+
+|¿Qué carpeta ordeno?|
+|Which folder should I tidy?|
+
+|   También podés escribirlo: fotos, descargas, ~/Documentos|
+|   You can also type it: photos, downloads, ~/Documents|
+
+|cosa repetida|
+|repeated item|
+
+|cosas repetidas|
+|repeated items|
+
+|Encontré {1}. |
+|I found {1}. |
+
+|Listo: no queda nada repetido. |
+|Done: nothing repeated is left. |
+
+|No encontré nada repetido. |
+|I found nothing repeated. |
+
+|Limpiar lo marcado: {1}|
+|Clean up what you marked: {1}|
+
+|Limpiar todo lo idéntico: {1}|
+|Clean up everything identical: {1}|
+
+|Irían a la papelera las que marcaste:|
+|The ones you marked would go to the trash:|
+
+|Irían a la papelera, y de cada una queda otra idéntica:|
+|These would go to the trash; an identical one stays:|
+
+|Mandar a la papelera|
+|Send to the trash|
+
+|primero tildá arriba cuál|
+|first tick which one above|
+
+|Mandar {1} a la papelera|
+|Send {1} to the trash|
+
+|libera {1}|
+|frees {1}|
+
+|Ver qué cambia entre ellas|
+|See what differs between them|
+
+|archivo por archivo|
+|file by file|
+
+|en detalle|
+|in detail|
+
+|Ver el informe en el navegador|
+|See the report in the browser|
+
+|con el dibujo completo|
+|with the full drawing|
+
+|Abrir su carpeta|
+|Open its folder|
+
+|Volver|
+|Back|
+
+|sin tocar nada|
+|without touching anything|
+
+|No, dejar todo como está|
+|No, leave everything as it is|
+
+|Buscar lo que está repetido|
+|Find what is repeated|
+
+|en toda tu carpeta personal; solo mira|
+|in your whole home folder; only looks|
+
+|Buscar en una sola parte|
+|Look in just one part|
+
+|solo las fotos, solo una carpeta...|
+|only photos, only one folder...|
+
+|Ordenar archivos sueltos|
+|Tidy loose files|
+
+|cada uno a la carpeta de su tipo|
+|each one to the folder for its type|
+
+|cómo funciona, en una página|
+|how it works, in one page|
+
+|Un solo tipo de archivo, en toda tu carpeta personal|
+|One type of file, in your whole home folder|
+
+|Todo lo que haya en un solo lugar|
+|Everything there is in one place|
+
+|la buscás o escribís la ruta|
+|browse to it or type its path|
+
+|Carpeta personal|
+|Home folder|
+
+|No hay nada elegido para sacar.|
+|Nothing is chosen to remove.|
+
+|Libera {1} y de cada cosa queda una copia.|
+|It frees {1}, and one copy of each thing stays.|
+
+|Antes de mover vuelvo a comparar: si algo cambió, no lo toco.|
+|I compare again before moving: if something changed, I leave it.|
+
+|Después lo podés deshacer desde el inicio.|
+|You can undo it later from the start screen.|
+
+|es una versión vieja, no una copia idéntica|
+|is an old version, not an identical copy|
+
+|son versiones viejas, no copias idénticas|
+|are old versions, not identical copies|
+
+|Ojo: {1}.|
+|Careful: {1}.|
+
+|Sí, a la papelera|
+|Yes, to the trash|
+
+|No moví nada.|
+|I moved nothing.|
+
+|\u{1b}[1mCómo se usa\u{1b}[0m
+  1. Elegís dónde buscar. Linaje solo mira: no toca nada.
+  2. Te muestra lo que está repetido y cuánto espacio podés recuperar.
+  3. Elegís qué limpiar. Va a la papelera, así que se puede recuperar.
+
+  Alcanza con las flechas, enter y esc. El mouse también anda.
+
+\u{1b}[1mQué quiere decir cada palabra\u{1b}[0m
+  \u{1b}[1mQueda\u{1b}[0m    es la copia para guardar. En \u{1b}[1;33mamarillo\u{1b}[0m, tiene algo que no está en ningún otro lado.
+  Sobra    lo que tiene está en otra copia. Si guarda una versión vieja, te lo avisa.
+  \u{1b}[33mMirala\u{1b}[0m   parece una versión vieja, pero no es seguro. Abrila antes de decidir.
+
+\u{1b}[1mAtajos, si te gustan\u{1b}[0m
+  espacio  marca varios grupos para limpiarlos juntos
+  p        manda a la papelera lo elegido
+  o        abre la carpeta
+  v        abre el informe en el navegador
+  /        busca por nombre en los resultados
+
+Todo se puede pedir también escribiendo una orden, sin abrir esta pantalla: linaje --ayuda
+|
+|\u{1b}[1mHow to use it\u{1b}[0m
+  1. You choose where to look. Linaje only looks: it touches nothing.
+  2. It shows what is repeated and how much space you can get back.
+  3. You choose what to clean up. It goes to the trash, so you can get it back.
+
+  The arrows, enter and esc are enough. The mouse works too.
+
+\u{1b}[1mWhat each word means\u{1b}[0m
+  \u{1b}[1mKeep\u{1b}[0m     is the copy to keep. In \u{1b}[1;33myellow\u{1b}[0m, it has something that is nowhere else.
+  Extra    what it has is in another copy. If it holds an old version, you are told.
+  \u{1b}[33mCheck\u{1b}[0m    looks like an old version, but it is not certain. Open it before deciding.
+
+\u{1b}[1mShortcuts, if you like them\u{1b}[0m
+  space    marks several groups to clean them up together
+  p        sends what is chosen to the trash
+  o        opens the folder
+  v        opens the report in the browser
+  /        searches the results by name
+
+Everything can also be asked for by typing a command, without opening this screen: linaje --help
+|
+
+# papelera
+
+|es un acceso directo a otro lugar|
+|it is a link to another place|
+
+|no es un archivo ni una carpeta|
+|it is not a file or a folder|
+
+|es una de tus carpetas principales|
+|it is one of your main folders|
+
+|no puedo ver dónde está|
+|I can't see where it is|
+
+|es un disco, no una carpeta|
+|it is a disk, not a folder|
+
+|estás parado adentro|
+|you are standing inside it|
+
+|ahí vive este programa|
+|this program lives there|
+
+|está en otro disco y no sé qué papelera usar|
+|it is on another disk and I don't know which trash to use|
+
+|ese disco no tiene papelera|
+|that disk has no trash|
+
+|no puedo escribir en la papelera|
+|I can't write to the trash|
+
+|no pude anotarlo para poder deshacerlo|
+|I could not write it down to be able to undo it|
+
+|la papelera está llena de cosas con ese nombre|
+|the trash is full of things with that name|
+
+|no pude anotarlo|
+|I could not write it down|
+
+|el sistema no quiso mandarlo a la papelera|
+|the system refused to send it to the trash|
+
+# trabajador
+
+|Alguna de las copias ya no está donde estaba.|
+|One of the copies is no longer where it was.|
+
+|Listo: {1}. Se puede deshacer.|
+|Done: {1}. It can be undone.|
+
+|{1}/informe.html|
+|{1}/report.html|
+
+|No pude armar el informe.|
+|I could not build the report.|
+
+|El informe quedó en {1}|
+|The report is in {1}|
+
+# unir
+
+|_otras copias|
+|_other copies|
+
+| de |
+| from |
+
+|{1}\n    viene de {2}\n|
+|{1}\n    comes from {2}\n|
+
+|historial.git|
+|history.git|
+
+|El git de {1} vive en otra carpeta y no lo copié.|
+|The git of {1} lives in another folder and I did not copy it.|
+
+|{1}/{2}/{3}\n    historial de {4}, con commits que la principal no tiene. Para verlos: git --git-dir=\"{5}\" log --all\n|
+|{1}/{2}/{3}\n    history of {4}, with commits the main one doesn't have. To see them: git --git-dir=\"{5}\" log --all\n|
+
+|De {1} no copié {2}, como los de dist o build.|
+|From {1} I did not copy {2}, like the ones in dist or build.|
+
+|De {1} no copié {2}: se vuelven a crear solas.|
+|From {1} I did not copy {2}: they are created again automatically.|
+
+|{1}/{2}/LEEME.txt|
+|{1}/{2}/README.txt|
+
+|Esta carpeta es {1}, más lo que solo tenían las otras copias.\n\n{2}|
+|This folder is {1}, plus what only the other copies had.\n\n{2}|
+
+# huella
+
+|cambian las imágenes|
+|the images change|
+
+|solo puede cambiar el formato|
+|only the formatting may change|
+
+# papelera de Windows y registro
+
+|no tengo permiso o lo tiene abierto otro programa|
+|I don't have permission, or another program has it open|
+
+|otro programa lo tiene abierto|
+|another program has it open|
+
+|la papelera de ese disco no es una carpeta tuya|
+|the trash folder on that drive isn't yours|
+
+|ese disco no tiene papelera y se borraría para siempre|
+|that drive has no recycle bin, so it would be deleted for good|
+
+|no entra en la papelera y se borraría para siempre|
+|it doesn't fit in the recycle bin, so it would be deleted for good|
+
+|Windows no quiso mandarlo a la papelera: puede estar abierto en otro programa|
+|Windows refused to recycle it: another program may have it open|
+
+|Windows avisó de un problema: fijate en la papelera|
+|Windows reported a problem: check the recycle bin|
+
+|, contando lo que está solo en la nube|
+|, counting what is only in the cloud|
+
+|{1} no es una carpeta ni un archivo que pueda leer.|
+|{1} is not a folder or a file I can read.|
+
+== página ==
+|<html lang="es">|
+|<html lang="en">|
+
+|>Volver a todo lo encontrado<|
+|>Back to everything found<|
+
+|>Buscar un archivo<|
+|>Find a file<|
+
+|>Juntar todo en una carpeta nueva<|
+|>Gather everything in a new folder<|
+
+|>Copiar<|
+|>Copy<|
+
+|aria-label="Comparación de las copias"|
+|aria-label="Comparison of the copies"|
+
+|.replace(/\B(?=(\d{3})+$)/g, '.')|
+|.replace(/\B(?=(\d{3})+$)/g, ',')|
+
+|.toFixed(1).replace('.', ',')|
+|.toFixed(1)|
+
+|(/^(i|í|hi(?![ea]))/i.test(l[l.length - 1]) ? ' e ' : ' y ')|
+|' and '|
+
+|/^(Quedate con est[ae]|Podés borrarl[ao]|No l[ao] borres(?: todavía)?|(?:Por la fecha parece|Parece) una versión vieja)[,:]? ?(.*)$/|
+|/^(Keep this one|You can delete it|Don't delete it(?: yet)?|(?:Going by the date it looks|Looks) like an old version)[,:]? ?(.*)$/|
+
+|r.nota.split(/;|\. Allá/)|
+|r.nota.split(/;|\. Over there/)|
+
+|'. Si ' + (D.sueltos ? 'los archivos' : 'las carpetas') + ' cambiaron después, volvé a correrlo.'|
+|'. If the ' + (D.sueltos ? 'files' : 'folders') + ' changed since then, run it again.'|
+
+|(r.seguro ? '' : ' probablemente') + ' viene después de '|
+|(r.seguro ? '' : ' probably') + ' comes after '|
+
+|'y ' + miles(|
+|'and ' + miles(|
+
+|? 'el que falta' : 'los otros ' + miles(|
+|? 'the other one' : 'the other ' + miles(|
+
+|'Ver los otros ' + miles(van.length - 30) + ' grupos'|
+|'See the other ' + miles(van.length - 30) + ' groups'|
+
+|'Dice esto, y ' + D.copias[k.contra].nombre + ' no'|
+|'Says this, and ' + D.copias[k.contra].nombre + ' does not'|
+
+|' una banda para ver qué ' + (D.sueltos ? 'dice.' : 'archivos son.')|
+|' a band to see ' + (D.sueltos ? 'what it says.' : 'which files they are.')|
+
+|' No pude leer '|
+|' I could not read '|
+
+|' Si además no querés las versiones viejas, son '|
+|' If you also don\'t need the old versions, that is '|
+
+|' Si no querés las versiones viejas, podés liberar '|
+|' If you don\'t need the old versions, you can free '|
+
+|' con copias.'|
+|' with copies.'|
+
+|' el '|
+|' on '|
+
+|' en '|
+|' in '|
+
+|' es lo más viejo.'|
+|' is the oldest.'|
+
+|' más'|
+|' more'|
+
+|' más.'|
+|' more.'|
+
+|' más: escribí algo más del nombre.'|
+|' more: type more of the name.'|
+
+|' renglones seguidos'|
+|' lines in a row'|
+
+|' sin perder nada.'|
+|' without losing anything.'|
+
+|', copiada el '|
+|', copied '|
+
+|', libera '|
+|', frees '|
+
+|', porque se vuelven a crear solas.'|
+|', because they are created again automatically.'|
+
+|', último cambio '|
+|', last changed '|
+
+|'Bandas: cada fila son archivos y cada columna una copia. Con las flechas se pasa de una a otra.'|
+|'Bands: each row is files and each column a copy. Use the arrows to move between them.'|
+
+|'Carpetas'|
+|'Folders'|
+
+|'Cerrar'|
+|'Close'|
+
+|'Commits de git que solo están acá'|
+|'Git commits that are only here'|
+
+|'Copiado'|
+|'Copied'|
+
+|'Copiar'|
+|'Copy'|
+
+|'Documentos y fotos'|
+|'Documents and photos'|
+
+|'En '|
+|'In '|
+
+|'Encontré '|
+|'I found '|
+
+|'Este comando arma una carpeta con la copia más nueva, más lo que solo tienen las otras. Las originales quedan como están, y al terminar comprueba archivo por archivo que no falte nada.'|
+|'This command builds a folder with the newest copy, plus what only the others have. The originals stay as they are, and at the end it checks file by file that nothing is missing.'|
+
+|'Está en todos'|
+|'It is in all of them'|
+
+|'Está igual en otra copia'|
+|'Identical in another copy'|
+
+|'Hay copias, pero cada una tiene algo propio.'|
+|'There are copies, but each has something of its own.'|
+
+|'Linaje: copias en '|
+|'Linaje: copies in '|
+
+|'Lo dice solo este archivo'|
+|'Only this file says it'|
+
+|'Lo dicen varios'|
+|'Several say it'|
+
+|'Miré '|
+|'Looked at '|
+
+|'Ningún archivo propio de una copia se llama así. Si está igual en todas, no aparece acá.'|
+|'No file that belongs to a single copy has that name. If it is the same in all of them, it is not listed here.'|
+
+|'No cuento '|
+|'Not counting '|
+
+|'No encontré copias.'|
+|'I found no copies.'|
+
+|'No miré '|
+|'I skipped '|
+
+|'No se pudo leer'|
+|'Could not be read'|
+
+|'No se puede mirar adentro de este archivo.'|
+|'This file can\'t be looked into.'|
+
+|'No se puede mirar adentro de estos archivos.'|
+|'These files can\'t be looked into.'|
+
+|'No tiene nada adentro.'|
+|'It is empty.'|
+
+|'Pasá por'|
+|'Hover over'|
+
+|'Podés liberar '|
+|'You can free '|
+
+|'Revisado el '|
+|'Checked on '|
+
+|'Se pierde si la borrás'|
+|'Lost if you delete it'|
+
+|'Se puede sacar del git de otra copia'|
+|'Can be taken from the git of another copy'|
+
+|'Solo está en esa copia: se pierde si la borrás'|
+|'Only in that copy: lost if you delete it'|
+
+|'Son el mismo archivo, byte por byte. Cambia solo el nombre o el lugar.'|
+|'They are the same file, byte for byte. Only the name or the place changes.'|
+
+|'Tocá'|
+|'Tap'|
+
+|'Todo lo que tiene está también en '|
+|'Everything it has is also in '|
+
+|'Un renglón'|
+|'One line'|
+
+|'Ver '|
+|'See '|
+
+|'Ver qué cambia'|
+|'See what changes'|
+
+|'Versiones viejas'|
+|'Old versions'|
+
+|'Versión vieja: la nueva está en otra copia'|
+|'Old version: the new one is in another copy'|
+
+|'archivo'|
+|'file'|
+
+|'archivos'|
+|'files'|
+
+|'archivo que se genera solo'|
+|'file that is generated automatically'|
+
+|'archivos que se generan solos'|
+|'files that are generated automatically'|
+
+|'copiada el '|
+|'copied '|
+
+|'en la raíz'|
+|'top level'|
+
+|'ene feb mar abr may jun jul ago sep oct nov dic'|
+|'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'|
+
+|'es una versión vieja'|
+|'is an old version'|
+
+|'está igual en otra copia'|
+|'is identical in another copy'|
+
+|'grupo de carpetas'|
+|'group of folders'|
+
+|'grupos de carpetas'|
+|'groups of folders'|
+
+|'grupo de documentos o fotos'|
+|'group of documents or photos'|
+
+|'grupos de documentos o fotos'|
+|'groups of documents or photos'|
+
+|'la carpeta personal'|
+|'your home folder'|
+
+|'lo dice'|
+|'says it'|
+
+|'más'|
+|'more'|
+
+|'no está'|
+|'is not there'|
+
+|'no lo dice'|
+|'does not say it'|
+
+|'probable'|
+|'probably'|
+
+|'se puede sacar del git de otra copia'|
+|'can be taken from the git of another copy'|
+
+|'sin fechas'|
+|'no dates'|
+
+|'solo está acá'|
+|'exists only here'|
+
+|'solo están acá'|
+|'exist only here'|
+
+|'solo lo dice este'|
+|'only this one says it'|
+
+|'un estado del que no quedó copia'|
+|'a state with no copy left'|
+
+|'último cambio '|
+|'last changed '|
+
+== igual ==
+|[x] |
+|No|
+|clases.blood: *|
+|lugares.blood: *|
+|ordenar.blood: documentos|
+|ordenar.blood: Fotos|
+|      commit {1}: {2}\n|
+|0123456789ABCDEF|
+|{1} bytes|
+|{1} KB|
+|{1} MB|
+|{1}-{2}-{3}T{4}:{5}:{6}|
+|{1}/AppData/Local|
+|{1}_archivos|
+|{1}/files|
+|{1}_files|
+|{1}/files/{2}|
+|{1}/info|
+|{1}info/{2}.trashinfo|
+|{1}/info/{2}.trashinfo|
+|{1}/Library/Application Support/linaje|
+|{1}/linaje|
+|{1}/.local/share|
+|{1}/.local/state|
+|{1}/movimientos.jsonl|
+|{1}/Trash|
+|a|
+|--all|
+|amarilla|
+|--ayuda|
+|ayuda|
+|backup|
+|/bin/sh|
+|buscar|
+|-c|
+|carpeta|
+|cartel|
+|casa|
+|/*CASA*/''|
+|clean|
+|composer.json|
+|conf|
+|buscar.blood: copia|
+|veredicto.blood: copia|
+|buscar.blood: copias|
+|copy|
+|buscar.blood: corregido|
+|crdownload|
+|csv|
+|/*DATOS*/null|
+|de|
+|buscar.blood: definitiva|
+|buscar.blood: definitivo|
+|/descargas/|
+|descargas|
+|deshacer|
+|deshecho|
+|desktop|
+|doc|
+|docker-compose.yml|
+|Dockerfile|
+|docx|
+|download|
+|/downloads/|
+|dumb|
+|-e|
+|--en|
+|end run|
+|enter|
+|esc|
+|escritorio|
+|/files|
+|buscar.blood: final|
+|finales|
+|find|
+|g|
+|gif|
+|.git|
+|-h|
+|heic|
+|--help|
+|help|
+|hi|
+|hia|
+|hie|
+|--html|
+|i|
+|í|
+|imagenes|
+|Images|
+|ini|
+|Instaladores|
+|--into|
+|jpeg|
+|jpg|
+|--json|
+|libre|
+|limpiar|
+|linaje|
+|Linaje|
+|linaje  |
+|buscar.blood: listo|
+|lnk|
+|LOCALAPPDATA|
+|lock|
+|m|
+|--main|
+|manifest.json|
+|md|
+|merge|
+|<meta name=\"generator\" content=\"linaje\">|
+|--mezclar|
+|--mix|
+|musica|
+|n|
+|new|
+|NO_COLOR|
+|buscar.blood: nueva|
+|buscar.blood: nuevo|
+|o|
+|odp|
+|ods|
+|odt|
+|old|
+|on run argv|
+|opdownload|
+|orden|
+|ordenar|
+|p|
+|package-lock.json|
+|papelera|
+|part|
+|partial|
+|pdf|
+|png|
+|pnpm-workspace.yaml|
+|ppt|
+|pptx|
+|--principal|
+|/proc/self/status|
+|q|
+|r|
+|requirements.txt|
+|buscar.blood: respaldo|
+|roja|
+|rtf|
+|\r\u{1b}[K{1}|
+|s|
+|search|
+|sh|
+|--si|
+|--sí|
+|tab|
+|tell application \"Finder\" to delete (POSIX file (item 1 of argv) as alias)|
+|TERM|
+|tidy|
+|tmp|
+|--todo|
+|torrent|
+|[Trash Info]\nPath={1}\nDeletionDate={2}\n|
+|.Trash-{1}|
+|tsconfig.json|
+|txt|
+|\\u003c|
+|\u{1b}[{1}m{2}\u{1b}[0m|
+|Uid:|
+|ultima|
+|ultimo|
+|undo|
+|unica|
+|unir|
+|url|
+|/usr/bin/open|
+|/usr/bin/osascript|
+|/usr/bin/trash|
+|v|
+|buscar.blood: ver|
+|verde|
+|buscar.blood: version|
+|videos|
+|Videos|
+|buscar.blood: vieja|
+|viejas|
+|buscar.blood: viejo|
+|webloc|
+|webp|
+|XDG_DATA_HOME|
+|xdg-open \"$$1\" >/dev/null 2>&1 &|
+|XDG_STATE_HOME|
+|xls|
+|xlsx|
+|y|
+|--yes|
+|lugares.blood: Documentos|
+|leer.blood: \0sin leer\0{1}\0{2}|
+|program files|
+|program files (x86)|
+|PATH|
+|linaje.exe|
+|anulado|
+|SystemRoot|
+|C:/Windows|
+|{1}/explorer.exe|

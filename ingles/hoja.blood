@@ -1,0 +1,554 @@
+// Generado por herramientas/generar.py a partir de ../hoja.blood. No editar acá.
+namespace linaje_en
+
+// Saca el texto de un PDF. El paquete `pdf` entiende los objetos pero no las letras incrustadas,
+// que son las que usan Word, LibreOffice y los navegadores; eso se hace acá.
+
+/// Un pedacito de las instrucciones con las que un PDF dibuja una hoja.
+enum Pieza { Numero(f64), Nombre(str), Cadena(Vec<u8>), Abre, Cierra, Orden(str), Fin }
+
+/// Cómo se leen los códigos de una letra.
+struct Letra {
+    /// Cada código ocupa dos bytes.
+    doble: bool,
+    mapa: Map<u32, str>,
+    /// Sin mapa y con códigos propios: lo que dice no se puede saber.
+    muda: bool,
+}
+
+/// Lugar en la hoja: los seis números de una matriz de PDF.
+@derive(Copy)
+struct Lugar { a: f64, b: f64, c: f64, d: f64, e: f64, f: f64 }
+
+struct Pluma {
+    renglones: Vec<str>,
+    actual: str,
+    /// Dónde empezó el último texto escrito, y cuántas letras tenía.
+    x: f64,
+    y: f64,
+    letras: f64,
+    escrito: u64,
+}
+
+const DERECHO: Lugar = Lugar { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 }
+
+fn Lugar.por(m: Lugar, n: Lugar) -> Lugar {
+    Lugar {
+        a: m.a * n.a + m.b * n.c, b: m.a * n.b + m.b * n.d,
+        c: m.c * n.a + m.d * n.c, d: m.c * n.b + m.d * n.d,
+        e: m.e * n.a + m.f * n.c + n.e, f: m.e * n.b + m.f * n.d + n.f,
+    }
+}
+
+fn delimita(b: u8) -> bool {
+    blanco(b) || b == 0 || b == 40 || b == 41 || b == 60 || b == 62 || b == 91 || b == 93 || b == 47 || b == 37
+}
+
+fn cifra_hex(b: u8) -> Option<u8> {
+    if b >= 48 && b <= 57 { return .Some(b - 48) }
+    if b >= 65 && b <= 70 { return .Some(b - 55) }
+    if b >= 97 && b <= 102 { return .Some(b - 87) }
+    .None
+}
+
+fn numero(t: str) -> Option<f64> {
+    let signo: f64 = 1.0
+    let v: f64 = 0.0
+    let escala: f64 = 0.0
+    let cifras: u64 = 0
+    for i in 0..t.len() {
+        let b: u8 = t.byte(i)
+        if b == 45 && i == 0 { signo = -1.0 }
+        else if b == 43 && i == 0 { }
+        else if b == 46 && escala == 0.0 { escala = 1.0 }
+        else if b >= 48 && b <= 57 {
+            cifras = cifras + 1
+            v = v * 10.0 + (b - 48).to_f64()
+            escala = escala * 10.0
+        } else { return .None }
+    }
+    if cifras == 0 { return .None }
+    .Some(if escala > 0.0 { signo * v / escala } else { signo * v })
+}
+
+fn siguiente(d: [u8], mut i: u64) -> Pieza {
+    while i < d.len {
+        let b: u8 = d[i]
+        if blanco(b) || b == 0 {
+            i = i + 1
+        } else if b == 37 {
+            while i < d.len && d[i] != 10 && d[i] != 13 { i = i + 1 }
+        } else if b == 40 { return .Cadena(literal(d, mut i)) }
+        else if b == 60 {
+            if i + 1 < d.len && d[i + 1] == 60 {
+                i = i + 2
+                continue
+            }
+            return .Cadena(en_hex(d, mut i))
+        } else if b == 62 || b == 41 || b == 123 || b == 125 { i = i + 1 }
+        else if b == 91 {
+            i = i + 1
+            return .Abre
+        } else if b == 93 {
+            i = i + 1
+            return .Cierra
+        } else {
+            let nombre: bool = b == 47
+            if nombre { i = i + 1 }
+            let desde: u64 = i
+            while i < d.len && !delimita(d[i]) && d[i] != 123 && d[i] != 125 { i = i + 1 }
+            let t: str = str.from_utf8_lossy(d[desde..i])
+            if nombre { return .Nombre(t) }
+            if numero(t) is .Some(n) { return .Numero(n) }
+            return .Orden(t)
+        }
+    }
+    .Fin
+}
+
+fn literal(d: [u8], mut i: u64) -> Vec<u8> {
+    let r: Vec<u8> = []
+    let hondo: u64 = 1
+    i = i + 1
+    while i < d.len {
+        let b: u8 = d[i]
+        i = i + 1
+        if b == 92 && i < d.len {
+            let c: u8 = d[i]
+            i = i + 1
+            if c >= 48 && c <= 55 {
+                let v: u64 = (c - 48).to_u64()
+                let k: u64 = 1
+                while k < 3 && i < d.len && d[i] >= 48 && d[i] <= 55 {
+                    v = v * 8 + (d[i] - 48).to_u64()
+                    i = i + 1
+                    k = k + 1
+                }
+                r.push((v % 256).to_u8())
+            } else if c == 110 { r.push(10) } else if c == 114 { r.push(13) } else if c == 116 { r.push(9) }
+            else if c == 13 { if i < d.len && d[i] == 10 { i = i + 1 } }
+            else if c != 10 { r.push(c) }
+            continue
+        }
+        if b == 40 { hondo = hondo + 1 }
+        if b == 41 {
+            hondo = hondo - 1
+            if hondo == 0 { return r }
+        }
+        r.push(b)
+    }
+    r
+}
+
+fn en_hex(d: [u8], mut i: u64) -> Vec<u8> {
+    let r: Vec<u8> = []
+    let alto: Option<u8> = .None
+    i = i + 1
+    while i < d.len && d[i] != 62 {
+        if cifra_hex(d[i]) is .Some(v) {
+            if alto is .Some(h) {
+                r.push(h * 16 + v)
+                alto = .None
+            } else { alto = .Some(v) }
+        }
+        i = i + 1
+    }
+    if alto is .Some(h) { r.push(h * 16) }
+    i = std.num.min(i + 1, d.len)
+    r
+}
+
+fn codigo(b: [u8]) -> u32 {
+    let v: u32 = 0
+    for k in 0..std.num.min(b.len, 3) { v = v * 256 + b[k].to_u32() }
+    v
+}
+
+/// UTF-16 a texto. Un carácter roto se saltea.
+fn de_utf16(b: [u8]) -> str {
+    let s: str = ""
+    let i: u64 = 0
+    while i + 1 < b.len {
+        let u: u32 = b[i].to_u32() * 256 + b[i + 1].to_u32()
+        i = i + 2
+        if u >= 55296 && u < 56320 && i + 1 < b.len {
+            let v: u32 = b[i].to_u32() * 256 + b[i + 1].to_u32()
+            i = i + 2
+            if v >= 56320 && v < 57344 { s.push_scalar(65536 + (u - 55296) * 1024 + (v - 56320)) }
+        } else if u >= 32 && !(u >= 55296 && u < 57344) { s.push_scalar(u) }
+    }
+    s
+}
+
+/// Lee la tabla que traduce códigos a letras (`/ToUnicode`).
+fn leer_mapa(d: [u8], mut mapa: Map<u32, str>) {
+    let i: u64 = 0
+    let modo: u8 = 0
+    let grupo: Vec<Vec<u8>> = []
+    while true {
+        match siguiente(d, mut i) {
+            .Fin => { return },
+            .Orden(o) => {
+                modo = if o == "beginbfchar" { 1u8 } else if o == "beginbfrange" { 2u8 } else { 0u8 }
+                grupo.clear()
+            },
+            .Cadena(c) => { if modo > 0 { grupo.push(c.clone()) } },
+            .Abre => {
+                // `<desde> <hasta> [<a> <b> ...]`: una letra por código.
+                let k: u32 = 0
+                while true {
+                    match siguiente(d, mut i) {
+                        .Cadena(c) => {
+                            if grupo.len() == 2 { mapa.insert(codigo(grupo[0].view_of()) + k, de_utf16(c.view_of())) }
+                            k = k + 1
+                        },
+                        .Cierra | .Fin => { break },
+                        _ => {},
+                    }
+                }
+                grupo.clear()
+            },
+            _ => {},
+        }
+        if modo == 1 && grupo.len() == 2 {
+            mapa.insert(codigo(grupo[0].view_of()), de_utf16(grupo[1].view_of()))
+            grupo.clear()
+        }
+        if modo == 2 && grupo.len() == 3 {
+            let a: u32 = codigo(grupo[0].view_of())
+            let b: u32 = std.num.min(codigo(grupo[1].view_of()), a + 65535)
+            let destino: Vec<u8> = grupo[2].clone()
+            if b >= a { for c in a..=b {
+                mapa.insert(c, de_utf16(destino.view_of()))
+                // El destino avanza de a uno en su último byte, con acarreo.
+                let p: u64 = destino.len()
+                while p > 0 {
+                    p = p - 1
+                    if destino[p] == 255 { destino[p] = 0 } else {
+                        destino[p] = destino[p] + 1
+                        break
+                    }
+                }
+            } }
+            grupo.clear()
+        }
+    }
+}
+
+const NOMBRES: [(str, str); 44] = [
+    ("space", " "), ("period", "."), ("comma", ","), ("colon", ":"), ("semicolon", ";"), ("hyphen", "-"),
+    ("parenleft", "("), ("parenright", ")"), ("slash", "/"), ("quotesingle", "'"), ("quotedbl", "\""),
+    ("question", "?"), ("questiondown", "¿"), ("exclam", "!"), ("exclamdown", "¡"), ("percent", "%"),
+    ("equal", "="), ("plus", "+"), ("endash", "–"), ("emdash", "—"), ("bullet", "•"), ("quoteright", "’"),
+    ("quoteleft", "‘"), ("quotedblleft", "“"), ("quotedblright", "”"), ("aacute", "á"), ("eacute", "é"),
+    ("iacute", "í"), ("oacute", "ó"), ("uacute", "ú"), ("ntilde", "ñ"), ("udieresis", "ü"), ("Aacute", "Á"),
+    ("Eacute", "É"), ("Iacute", "Í"), ("Oacute", "Ó"), ("Uacute", "Ú"), ("Ntilde", "Ñ"), ("fi", "fi"),
+    ("fl", "fl"), ("ff", "ff"), ("ffi", "ffi"), ("degree", "°"), ("ordmasculine", "º"),
+]
+const CIFRAS: [str; 10] = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+
+fn letra_llamada(n: str) -> Option<str> {
+    if n.len() == 1 { return .Some(n.clone()) }
+    for p in NOMBRES { if p.0 == n { return .Some(p.1.clone()) } }
+    for i in 0..10u64 { if CIFRAS[i] == n { return .Some(std.text.show(i)) } }
+    .None
+}
+
+struct Lector {
+    doc: pdf.Doc,
+    letras: Map<u32, Letra>,
+    /// Bytes que todavía se aceptan descomprimir: corta un PDF hecho para llenar la memoria.
+    resto: u64,
+}
+
+fn Lector.dato(l: Lector, d: [u8], dic: pdf.ObjId, clave: str) -> Option<pdf.ObjId> {
+    pdf.dict_get(d, l.doc.arena, l.doc.objstm_pool.view_of(), dic, clave)
+}
+
+fn Lector.ver(l: Lector, id: pdf.ObjId) -> pdf.Obj { pdf.arena_get(l.doc.arena, id) }
+
+/// Sigue las referencias hasta el objeto; si es un stream, da su diccionario.
+fn Lector.dic(mut l: Lector, d: [u8], id: pdf.ObjId) -> pdf.ObjId fails { pdf.Error } {
+    let r = pdf.resolve_obj(d, mut l.doc, id)?
+    if l.ver(r) is .Stream { dict, .. } { dict } else { r }
+}
+
+fn Lector.nombre(l: Lector, d: [u8], id: pdf.ObjId) -> str {
+    let .Name(s) = l.ver(id) else { return "" }
+    pdf.span_to_str_lossy(d, l.doc.arena.pool(), l.doc.objstm_pool.view_of(), s)
+}
+
+fn ascii85(d: [u8]) -> Vec<u8> {
+    let r: Vec<u8> = []
+    let v: u64 = 0
+    let n: u64 = 0
+    for b in d {
+        if b == 126 { break }
+        if b == 122 && n == 0 {
+            for _ in 0..4u64 { r.push(0) }
+            continue
+        }
+        if b < 33 || b > 117 { continue }
+        v = v * 85 + (b - 33).to_u64()
+        n = n + 1
+        if n == 5 {
+            for k in 0..4u64 { r.push(((v >> (24 - 8 * k)) & 255).to_u8()) }
+            v = 0
+            n = 0
+        }
+    }
+    if n > 1 {
+        for _ in n..5 { v = v * 85 + 84 }
+        for k in 0..n - 1 { r.push(((v >> (24 - 8 * k)) & 255).to_u8()) }
+    }
+    r
+}
+
+/// El contenido de un stream ya descomprimido.
+fn Lector.abrir(mut l: Lector, d: [u8], id: pdf.ObjId) -> Vec<u8> fails { pdf.Error } {
+    let r = pdf.resolve_obj(d, mut l.doc, id)?
+    let .Stream { dict, data_start, data_len, .. } = l.ver(r) else { return [] }
+    let crudo: [u8] = d[data_start..data_start + data_len]
+    let filtros: Vec<str> = []
+    if l.dato(d, dict, "Filter") is .Some(f) {
+        match l.ver(f) {
+            .Name(_) => { filtros.push(l.nombre(d, f)) },
+            .Array { start, len } => {
+                for k in 0..len.to_u64() {
+                    let hijo = l.doc.arena.items()[start.to_u64() + k]
+                    filtros.push(l.nombre(d, hijo))
+                }
+            },
+            _ => {},
+        }
+    }
+    let raro: bool = l.dato(d, dict, "DecodeParms") is .Some(_)
+    for f in filtros { if f != "FlateDecode" && f != "Fl" && f != "ASCII85Decode" && f != "A85" { raro = true } }
+    let out: Vec<u8> = if raro {
+        pdf.decode_stream_with_dict(d, l.doc.arena, l.doc.objstm_pool.view_of(), dict, crudo, l.resto)?
+    } else {
+        let v: Vec<u8> = crudo.to_vec()
+        for f in filtros {
+            v = if f.starts_with("A") { ascii85(v.view_of()) } else { inflar(v.view_of(), l.resto)? }
+        }
+        v
+    }
+    if out.len() > l.resto { fail .LimitExceeded { what: "texto" } }
+    l.resto = l.resto - out.len()
+    out
+}
+
+fn inflar(d: [u8], tope: u64) -> Vec<u8> fails { pdf.Error } {
+    let r: Vec<u8> = []
+    let op = std.compress.deflate.Options { max_out: tope, ..std.compress.deflate.Options.default() }
+    let _ = std.compress.deflate.inflate_zlib_consumed_into(d, op, mut r) catch {
+        _ => fail .BadDecompress { msg: "stream" }
+    }
+    r
+}
+
+fn Lector.leer_letra(mut l: Lector, d: [u8], id: pdf.ObjId) -> Letra fails { pdf.Error } {
+    let dic = l.dic(d, id)?
+    let doble: bool = if l.dato(d, dic, "Subtype") is .Some(s) { l.nombre(d, s) == "Type0" } else { false }
+    let letra = Letra { doble, mapa: Map.new(), muda: doble }
+    if l.dato(d, dic, "ToUnicode") is .Some(t) {
+        let tabla: Vec<u8> = l.abrir(d, t)?
+        leer_mapa(tabla.view_of(), mut letra.mapa)
+        if letra.mapa.len() > 0 { letra.muda = false }
+        return letra
+    }
+    if doble { return letra }
+    // Letra simple con nombres propios para algunos códigos: `[32 /space /A ...]`.
+    let .Some(en) = l.dato(d, dic, "Encoding") else { return letra }
+    let enc = l.dic(d, en)?
+    if l.ver(enc) is .Name(_) { return letra }
+    let .Some(df) = l.dato(d, enc, "Differences") else { return letra }
+    let lista = l.dic(d, df)?
+    let .Array { start, len } = l.ver(lista) else { return letra }
+    let cod: u32 = 0
+    for k in 0..len.to_u64() {
+        let hijo = l.doc.arena.items()[start.to_u64() + k]
+        match l.ver(hijo) {
+            .Int(n) => { cod = std.num.clamp(n, 0, 65535).to_u32() },
+            .Name(_) => {
+                if letra_llamada(l.nombre(d, hijo)) is .Some(s) { letra.mapa.insert(cod, s) }
+                cod = cod + 1
+            },
+            _ => {},
+        }
+    }
+    letra
+}
+
+fn Letra.leer(t: Letra, b: [u8]) -> str {
+    let s: str = ""
+    if t.muda { return s }
+    if t.doble {
+        let i: u64 = 0
+        while i + 1 < b.len {
+            if t.mapa.get_view(b[i].to_u32() * 256 + b[i + 1].to_u32()) is .Some(x) { s.push(x) }
+            i = i + 2
+        }
+        return s
+    }
+    for x in b {
+        if t.mapa.get_view(x.to_u32()) is .Some(v) { s.push(v) }
+        else if x >= 32 { s.push_windows_1252([x][..]) }
+    }
+    s
+}
+
+fn Pluma.cortar(mut p: Pluma) {
+    if p.actual.trim_view().len() > 0 { p.renglones.push(p.actual.clone()) }
+    p.actual.clear()
+}
+
+/// Escribe en el renglón que toca según el lugar de la hoja.
+fn Pluma.escribir(mut p: Pluma, s: str, en: Lugar, alto: f64) {
+    let dy: f64 = if en.f > p.y { en.f - p.y } else { p.y - en.f }
+    if dy > 2.0 { p.cortar() }
+    else if en.e < p.x - 1.0 || en.e - p.x > p.letras * alto * 0.65 + 1.0 {
+        if p.actual.len() > 0 && !p.actual.ends_with(" ") { p.actual.push(" ") }
+    }
+    p.actual.push(s)
+    p.escrito = p.escrito + s.len()
+    p.x = en.e
+    p.y = en.f
+    p.letras = std.text.char_count(s).to_f64()
+}
+
+fn Lector.dibujar(mut l: Lector, d: [u8], tinta: [u8], recursos: Option<pdf.ObjId>, base: Lugar, mut p: Pluma, hondo: u64)
+    fails { pdf.Error }
+{
+    let i: u64 = 0
+    let nums: Vec<f64> = []
+    let trozos: Vec<Pieza> = []
+    let nombre: str = ""
+    let en_lista: bool = false
+    let mapa: Lugar = base
+    let pila: Vec<Lugar> = []
+    let tm: Lugar = DERECHO
+    let linea: Lugar = DERECHO
+    let interlinea: f64 = 0.0
+    let alto: f64 = 1.0
+    let letra: u32 = 0
+    while true {
+        let q = siguiente(tinta, mut i)
+        match q {
+            .Fin => { return },
+            .Numero(n) => { if en_lista { trozos.push(.Numero(n)) } else { nums.push(n) } },
+            .Nombre(s) => { nombre = s.clone() },
+            .Cadena(c) => { trozos.push(.Cadena(c.clone())) },
+            .Abre => { en_lista = true },
+            .Cierra => { en_lista = false },
+            .Orden(o) => {
+                let n: u64 = nums.len()
+                if o == "q" { pila.push(mapa) }
+                else if o == "Q" { mapa = pila.pop() ?? base }
+                else if o == "cm" && n >= 6 {
+                    mapa = Lugar { a: nums[n - 6], b: nums[n - 5], c: nums[n - 4], d: nums[n - 3], e: nums[n - 2], f: nums[n - 1] }.por(mapa)
+                } else if o == "BT" {
+                    tm = DERECHO
+                    linea = DERECHO
+                } else if o == "Tm" && n >= 6 {
+                    linea = Lugar { a: nums[n - 6], b: nums[n - 5], c: nums[n - 4], d: nums[n - 3], e: nums[n - 2], f: nums[n - 1] }
+                    tm = linea
+                } else if (o == "Td" || o == "TD") && n >= 2 {
+                    if o == "TD" { interlinea = 0.0 - nums[n - 1] }
+                    linea = Lugar { e: nums[n - 2], f: nums[n - 1], ..DERECHO }.por(linea)
+                    tm = linea
+                } else if o == "TL" && n >= 1 { interlinea = nums[n - 1] }
+                else if o == "T*" || o == "'" || o == "\"" {
+                    linea = Lugar { f: 0.0 - interlinea, ..DERECHO }.por(linea)
+                    tm = linea
+                } else if o == "Tf" && n >= 1 {
+                    alto = nums[n - 1]
+                    letra = l.elegir(d, recursos, nombre)?
+                } else if o == "Do" && hondo < 4 {
+                    l.incrustado(d, recursos, nombre, mapa, mut p, hondo)?
+                } else if o == "ID" {
+                    // Una imagen metida en medio de las instrucciones: se saltea hasta su cierre.
+                    while i + 2 < tinta.len && !(blanco(tinta[i]) && tinta[i + 1] == 69 && tinta[i + 2] == 73) { i = i + 1 }
+                    i = std.num.min(i + 3, tinta.len)
+                }
+                if o == "Tj" || o == "TJ" || o == "'" || o == "\"" {
+                    let s: str = ""
+                    for t in trozos {
+                        match t {
+                            .Cadena(c) => { if l.letras.get_view(letra) is .Some(f) { s.push(f.leer(c.view_of())) } },
+                            .Numero(k) => { if k < -180.0 && !s.ends_with(" ") { s.push(" ") } },
+                            _ => {},
+                        }
+                    }
+                    let aca: Lugar = tm.por(mapa)
+                    let escala: f64 = if aca.a > 0.0 { aca.a } else { if aca.d > 0.0 { aca.d } else { 1.0 } }
+                    p.escribir(s, aca, alto * escala)
+                    if p.escrito > MAX_TEXTO { fail .LimitExceeded { what: "texto" } }
+                }
+                nums.clear()
+                trozos.clear()
+                en_lista = false
+            },
+        }
+    }
+}
+
+/// Busca `/Font` o `/XObject` de la hoja y devuelve lo que se llama `nombre`.
+fn Lector.recurso(mut l: Lector, d: [u8], recursos: Option<pdf.ObjId>, clase: str, nombre: str) -> Option<pdf.ObjId>
+    fails { pdf.Error }
+{
+    let .Some(r) = recursos else { return .None }
+    let dic = l.dic(d, r)?
+    let .Some(g) = l.dato(d, dic, clase) else { return .None }
+    let grupo = l.dic(d, g)?
+    l.dato(d, grupo, nombre)
+}
+
+/// La letra pedida, leída una sola vez. 0 es "ninguna".
+fn Lector.elegir(mut l: Lector, d: [u8], recursos: Option<pdf.ObjId>, nombre: str) -> u32 fails { pdf.Error } {
+    let .Some(id) = l.recurso(d, recursos, "Font", nombre)? else { return 0 }
+    let num: u32 = if l.ver(id) is .Ref { num, .. } { num } else { 4000000000 }
+    if num != 4000000000 && l.letras.contains(num) { return num }
+    let t: Letra = l.leer_letra(d, id)?
+    l.letras.insert(num, t)
+    num
+}
+
+fn Lector.incrustado(mut l: Lector, d: [u8], recursos: Option<pdf.ObjId>, nombre: str, mapa: Lugar, mut p: Pluma, hondo: u64)
+    fails { pdf.Error }
+{
+    let .Some(id) = l.recurso(d, recursos, "XObject", nombre)? else { return }
+    let dic = l.dic(d, id)?
+    let .Some(s) = l.dato(d, dic, "Subtype") else { return }
+    if l.nombre(d, s) != "Form" { return }
+    let propios: Option<pdf.ObjId> = l.dato(d, dic, "Resources")
+    let tinta: Vec<u8> = l.abrir(d, id)?
+    l.dibujar(d, tinta.view_of(), if propios is .Some(_) { propios } else { recursos }, mapa, mut p, hondo + 1)?
+}
+
+/// Los renglones de un PDF, o `.None` si está cifrado, roto o usa algo que no se entiende.
+pub fn hoja_pdf(d: [u8]) -> Option<Vec<str>> {
+    try {
+        let l = Lector { doc: pdf.parse_doc(d)?, letras: Map.new(), resto: MAX_ADENTRO }
+        let p = Pluma { renglones: [], actual: "", x: 0.0, y: 0.0, letras: 0.0, escrito: 0 }
+        for h in pdf.collect_pages(d, mut l.doc)? {
+            let id = pdf.get_obj(d, mut l.doc, h.obj_num)?
+            let hoja = l.dic(d, id)?
+            let .Some(c) = l.dato(d, hoja, "Contents") else { continue }
+            let propios: Option<pdf.ObjId> = l.dato(d, hoja, "Resources")
+            let recursos: Option<pdf.ObjId> = if propios is .Some(_) { propios } else { h.inh_resources }
+            let r = pdf.resolve_obj(d, mut l.doc, c)?
+            let tinta: Vec<u8> = []
+            if l.ver(r) is .Array { start, len } {
+                for k in 0..len.to_u64() {
+                    let parte = l.doc.arena.items()[start.to_u64() + k]
+                    tinta.push_bytes(l.abrir(d, parte)?.view_of())
+                    tinta.push(10)
+                }
+            } else { tinta = l.abrir(d, r)? }
+            l.dibujar(d, tinta.view_of(), recursos, DERECHO, mut p, 0)?
+            p.cortar()
+        }
+        .Some(p.renglones.clone())
+    } catch { _ => .None }
+}

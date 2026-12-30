@@ -1,0 +1,43 @@
+namespace linaje
+
+/// Lo último antes de mandar una copia a la papelera: vuelve a leer lo que queda del grupo y comprueba que siga sobrando.
+/// Entre que se miró y ahora pudo haber cambiado algo, o haberse ido la copia con la que había que quedarse.
+pub fn sigue_sobrando(rutas: Vec<str>, clase: Clase, ruta: str) -> Result<(), str> needs { std.sys.Fs, std.tasks.Tasks } {
+    let quedan: Vec<str> = []
+    for r in rutas { if std.sys.Fs.exists(r) ?? false { quedan.push(r.clone()) } }
+    let x: u64 = 0
+    while x < quedan.len() && quedan[x] != ruta { x = x + 1 }
+    if x == quedan.len() { return .Err("ya no está") }
+    if quedan.len() < 2 { return .Err("es la única que queda") }
+    for r in quedan {
+        if r == ruta { continue }
+        if adentro(r, ruta) { return .Err("adentro está otra de las copias") }
+        if es_lo_mismo(r, ruta) { return .Err("es la misma vista por otro camino: borrar una borra las dos") }
+    }
+    let f: Familia = familia_de_grupo(Grupo { rutas: quedan, clase }) catch { std.sys.IoError { .. } => { return .Err("no la pude volver a leer") } }
+    let v: Vec<Veredicto> = juzgar(f)
+    match luz_de(f, x, v[x]) {
+        .Verde => .Ok(()),
+        .Amarilla => .Err("hay que mirarla antes"),
+        .Roja => .Err("ahora tiene algo que las otras no"),
+    }
+}
+
+/// Dos caminos al mismo lugar del disco. Un archivo con dos nombres propios no cuenta: borrar uno deja el otro.
+fn es_lo_mismo(a: str, b: str) -> bool needs { std.sys.Fs } {
+    let x = std.sys.Fs.lstat(a) catch { std.sys.IoError { .. } => { return true } }
+    let y = std.sys.Fs.lstat(b) catch { std.sys.IoError { .. } => { return true } }
+    x.inode != 0 && x.inode == y.inode && x.inode_hi == y.inode_hi && x.dev == y.dev && (x.kind == .Dir || x.nlink < 2)
+}
+
+/// Comprueba y manda a la papelera.
+pub fn limpiar_una(rutas: Vec<str>, clase: Clase, ruta: str, tanda: i64) -> Result<(), str>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks, sistema.Nativo }
+{
+    let no: str = por_que_no_mover(ruta)
+    if no != "" { return .Err(no) }
+    match sigue_sobrando(rutas, clase, ruta) {
+        .Ok(_) => a_la_papelera(ruta, tanda),
+        .Err(e) => .Err(e.clone()),
+    }
+}

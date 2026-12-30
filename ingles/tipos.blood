@@ -1,0 +1,115 @@
+// Generado por herramientas/generar.py a partir de ../tipos.blood. No editar acá.
+namespace linaje_en
+
+/// Un archivo tal como está en una copia. Un enlace simbólico cuenta como un archivo cuyo contenido es su destino.
+pub struct Archivo {
+    /// Ruta desde la carpeta de la copia, con `/`.
+    pub ruta: str,
+    pub peso: u64,
+    /// Fecha de modificación, en segundos.
+    pub fecha: i64,
+    /// Identidad del contenido: el mismo número que le pondría git.
+    pub id: git.Oid,
+    pub enlace: bool = false,
+    /// Lo produce un programa a partir del resto (dist, .DS_Store): perderlo no es perder trabajo.
+    pub generado: bool = false,
+    /// No hizo falta leerlo: ningún archivo de otra copia pesa lo mismo, así que no puede tener un gemelo.
+    /// Su identidad es inventada y no coincide con ninguna.
+    pub sin_leer: bool = false,
+}
+
+/// Una de las copias que se comparan.
+pub struct Copia {
+    /// Nombre corto para mostrar.
+    pub nombre: str,
+    /// Ruta completa en el disco.
+    pub base: str,
+    /// Ordenados por ruta.
+    pub archivos: Vec<Archivo>,
+    /// Carpetas que no se miraron (node_modules y parecidas).
+    pub salteadas: Vec<str>,
+    /// Lo que no se pudo leer. Mientras haya algo acá no se puede decir que la copia sobra.
+    pub ilegibles: Vec<str>,
+    /// `false` si al menos la mitad de los archivos tiene la misma fecha: la puso la copia, no quien los editó.
+    pub fechas_sirven: bool,
+    /// Momento en que se escribió casi todo, cuando las fechas no sirven.
+    pub sello: i64,
+    /// Carpetas con un git propio; "" es la principal.
+    pub gits: Vec<str>,
+    /// El proyecto o programa que la contiene. Aunque esté repetida, borrarla lo puede romper.
+    pub parte_de: Option<str>,
+    pub historia: Historia,
+}
+
+/// Lo que recuerda el historial de git que vive dentro de una copia.
+pub struct Historia {
+    pub hay: bool,
+    /// Tiene git pero no se pudo leer.
+    pub rota: bool,
+    pub cabeza: Option<git.Oid>,
+    pub commits: Map<git.Oid, Commit>,
+    /// Todos los contenidos que alguna vez se guardaron y siguen al alcance de una rama.
+    pub contenidos: Set<git.Oid>,
+}
+
+pub struct Commit {
+    pub fecha: i64,
+    pub resumen: str,
+    pub arbol: git.Oid,
+}
+
+pub fn Historia.vacia() -> Historia {
+    Historia { hay: false, rota: false, cabeza: .None, commits: Map.new(), contenidos: Set.new() }
+}
+
+/// La última vez que alguien tocó algo de la copia, o `.None` si las fechas no dicen nada.
+pub fn Copia.vida(c: Copia) -> Option<i64> {
+    let ultima: Option<i64> = .None
+    for a in c.archivos {
+        if a.generado || a.enlace || !c.fecha_vale(a) { continue }
+        if (ultima ?? a.fecha) <= a.fecha { ultima = .Some(a.fecha) }
+    }
+    if ultima is .Some(_) { return ultima }
+    let .Some(h) = c.historia.cabeza else { return .None }
+    let .Some(k) = c.historia.commits.get_view(h) else { return .None }
+    .Some(k.fecha)
+}
+
+/// La última edición o, si la copia no conservó las fechas y nadie la tocó, el momento en que se copió.
+pub fn Copia.vida_o_sello(c: Copia) -> Option<i64> {
+    let v: Option<i64> = c.vida()
+    if !c.fechas_sirven && (v ?? 0) < c.sello { .Some(c.sello) } else { v }
+}
+
+/// Nadie la editó después de copiarla, y las fechas que tiene son las de la copia.
+pub fn Copia.congelada(c: Copia) -> bool {
+    if c.fechas_sirven { return false }
+    for a in c.archivos { if !a.generado && !a.enlace && a.fecha > c.sello + VENTANA_SELLO { return false } }
+    true
+}
+
+/// La fecha de un archivo vale si la copia conservó las fechas, o si no es la del momento en que se copió.
+pub fn Copia.fecha_vale(c: Copia, a: Archivo) -> bool {
+    c.fechas_sirven || a.fecha > c.sello + VENTANA_SELLO || a.fecha < c.sello - VENTANA_SELLO * 2
+}
+
+pub fn Copia.peso(c: Copia) -> u64 {
+    let n: u64 = 0
+    for a in c.archivos { n = n + a.peso }
+    n
+}
+
+/// Busca un archivo por su ruta.
+pub fn Copia.buscar(c: Copia, ruta: str) -> Option<u64> {
+    let desde: u64 = 0
+    let hasta: u64 = c.archivos.len()
+    while desde < hasta {
+        let medio: u64 = desde + (hasta - desde) / 2
+        match c.archivos[medio].ruta.cmp(ruta) {
+            .Less => { desde = medio + 1 },
+            .Greater => { hasta = medio },
+            .Equal => { return .Some(medio) },
+        }
+    }
+    .None
+}

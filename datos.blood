@@ -1,0 +1,245 @@
+namespace linaje
+
+// Lo que recibe el informe web. Los textos ya van escritos, así la terminal y la página dicen lo mismo.
+
+@derive(std.Json)
+pub struct DatoRiesgo { ruta: str, nota: str, viejo: bool, peso: u64, fecha: i64 }
+
+@derive(std.Json)
+pub struct DatoCommit { id: str, resumen: str, fecha: i64 }
+
+@derive(std.Json)
+pub struct DatoCopia {
+    nombre: str,
+    ruta: str,
+    archivos: u64,
+    peso: u64,
+    /// 0 si no se sabe.
+    vida: i64,
+    congelada: bool,
+    /// "libre", "viejas" o "unica".
+    nivel: str,
+    /// "verde", "amarilla" o "roja".
+    luz: str,
+    titulo: str,
+    /// Con cuáles hay que quedarse para poder borrar esta.
+    bastan: Vec<u64>,
+    motivos: Vec<str>,
+    riesgos: Vec<DatoRiesgo>,
+    commits: Vec<DatoCommit>,
+    ilegibles: Vec<str>,
+    salteadas: Vec<str>,
+    generados: u64,
+    /// En archivos sueltos, contra cuál se comparó; -1 si no hay ninguno parecido.
+    contra: i64,
+}
+
+/// Una banda del gel. `estado` tiene una letra por copia:
+/// `0` no está, `1` está igual en otra copia, `2` se saca del git de otra, `3` versión vieja, `4` solo está ahí.
+@derive(std.Json)
+pub struct DatoFila { r: str, e: str }
+
+@derive(std.Json)
+pub struct DatoRama { copias: Vec<u64>, padre: i64, fecha: i64, seguro: bool }
+
+@derive(std.Json)
+pub struct Datos {
+    sueltos: bool,
+    hecho: i64,
+    copias: Vec<DatoCopia>,
+    filas: Vec<DatoFila>,
+    ramas: Vec<DatoRama>,
+    dudas: Vec<Vec<u64>>,
+    ajenas: Vec<Vec<u64>>,
+    plan: Vec<str>,
+    quedarse: Vec<u64>,
+    quedarse_ultimo: Vec<u64>,
+    /// Bytes que se recuperan borrando lo que sobra: sin perder nada, y aceptando perder versiones viejas.
+    liberar: u64,
+    liberar_ultimo: u64,
+    comando: str,
+}
+
+/// Todo lo que encontró `linaje buscar`.
+@derive(std.Json)
+pub struct DatosBusqueda { raiz: str, hecho: i64, mirados: u64, ilegibles: u64, grupos: Vec<Datos> }
+
+fn nivel_corto(n: Nivel) -> str { match n { .Libre => "libre", .Viejas => "viejas", .Unica => "unica" } }
+
+/// Un nombre para pegar en la terminal como un solo dato. Un archivo ajeno puede llamarse como una orden: acá pierde el efecto.
+pub fn entre_comillas(s: str) -> str { if std.os.target() is .Windows { para_windows(s) } else { "'${limpio(s).replace("'", "'\\''")}'" } }
+
+/// Tiene que servir en el símbolo del sistema y en PowerShell, que entienden cosas distintas entre comillas.
+/// Donde un signo sería una orden en alguno de los dos va un `?`: el comando no encuentra el archivo, pero no hace nada raro.
+pub fn para_windows(s: str) -> str {
+    let r: str = limpio(s)
+    // Para PowerShell, las comillas de imprenta también son comillas.
+    for c in ["\"", "“", "”", "„", "`", "$$"] { r = r.replace(c, "?") }
+    "\"$r\""
+}
+
+pub fn juntar_datos(f: Familia, v: Vec<Veredicto>) -> Datos needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let copias: Vec<DatoCopia> = []
+    let plan: Plan = planear(f, v)
+    for x in 0..f.copias.len() {
+        let c = f.copias[x]
+        let riesgos: Vec<DatoRiesgo> = []
+        for viejos in [false, true] { for r in v[x].riesgos {
+            if r.es_viejo() != viejos { continue }
+            let a = c.archivos[r.archivo]
+            riesgos.push(DatoRiesgo {
+                ruta: a.ruta.clone(), nota: contar_riesgo(f, x, r), viejo: viejos, peso: a.peso,
+                fecha: if c.fecha_vale(a) { a.fecha } else { 0 },
+            })
+        } }
+        // Las carpetas ocultas suelen ser de programas: van al final de cada parte.
+        riesgos.sort_by { p, q =>
+            if p.viejo != q.viejo { if q.viejo { .Less } else { .Greater } }
+            else if p.ruta.starts_with(".") != q.ruta.starts_with(".") { if q.ruta.starts_with(".") { .Less } else { .Greater } }
+            else { p.ruta.cmp(q.ruta) }
+        }
+        let commits: Vec<DatoCommit> = []
+        for o in v[x].commits {
+            if c.historia.commits.get_view(o) is .Some(k) {
+                commits.push(DatoCommit { id: o.short_hex(7), resumen: k.resumen.clone(), fecha: k.fecha })
+            }
+        }
+        let contra: i64 = -1
+        if f.sueltos { for r in v[x].riesgos { if r.otra is .Some(o) { contra = o.0.to_i64() } } }
+        copias.push(DatoCopia {
+            nombre: c.nombre.clone(), ruta: f.ruta_de(x),
+            archivos: c.archivos.len(), peso: c.peso(), vida: c.vida_o_sello() ?? 0, congelada: c.congelada(),
+            nivel: nivel_corto(v[x].nivel), luz: match luz_de(f, x, v[x]) { .Verde => "verde", .Amarilla => "amarilla", .Roja => "roja" }, titulo: titulo_de(f, x, v[x], plan, bastan_sin(f, v, plan, x)), bastan: bastan_sin(f, v, plan, x), motivos: motivos(f, x, v[x]),
+            riesgos, commits, ilegibles: c.ilegibles.clone(), salteadas: c.salteadas.clone(), generados: v[x].generados, contra,
+        })
+    }
+    let a: Arbol = f.arbol()
+    let ajenas: Vec<Vec<u64>> = []
+    for p in f.pares { if p.orden == .Ajenas { ajenas.push([p.a, p.b]) } }
+    let comando: str = "${mi_comando()} unir"
+    for c in f.copias { comando.push(" ${entre_comillas(c.base)}") }
+    comando.push(" --en ${entre_comillas("${f.copias[mas_nueva(f)].base}-unida")}")
+    Datos {
+        sueltos: f.sueltos, hecho: segundos(std.sys.Clock.wall()), copias,
+        filas: if f.sueltos { filas_de_renglones(f) } else { filas_de_archivos(f, v) },
+        ramas: [
+            DatoRama {
+                copias: r.copias.clone(), padre: if r.padre is .Some(p) { p.to_i64() } else { -1 },
+                fecha: r.fecha ?? 0, seguro: r.seguro,
+            } for r in a.ramas
+        ],
+        dudas: [[d.0, d.1] for d in a.dudas], ajenas, plan: contar_plan(f, v, plan),
+        quedarse: plan.todo.clone(), quedarse_ultimo: plan.ultimo.clone(),
+        liberar: liberado(f, plan.todo), liberar_ultimo: liberado(f, plan.ultimo), comando,
+    }
+}
+
+fn filas_de_archivos(f: Familia, v: Vec<Veredicto>) -> Vec<DatoFila> {
+    let n: u64 = f.copias.len()
+    let filas: Map<str, Vec<u8>> = Map.new()
+    for x in 0..n {
+        let riesgo: Map<u64, bool> = Map.new()
+        for r in v[x].riesgos { riesgo.insert(r.archivo, r.es_viejo()) }
+        for i in 0..f.copias[x].archivos.len() {
+            let a = f.copias[x].archivos[i]
+            if a.generado || a.peso == 0 { continue }
+            let e: u8 = if riesgo.get_cloned(i) is .Some(viejo) { if viejo { 51 } else { 52 } }
+                else if en_otra(f, a.id, x) { 49 } else { 50 }
+            let k: u64 = filas.ensure(a.ruta.clone(), Vec.filled(n, 48u8))
+            filas.with_value_mut(k) { mut fila => { fila[x] = e } }
+        }
+    }
+    let r: Vec<DatoFila> = []
+    for i in 0..filas.len() {
+        r.push(DatoFila { r: filas.keys_view()[i].clone(), e: str.from_utf8_lossy(filas.values_view()[i].view_of()) })
+    }
+    r.sort_by { a, b => a.r.cmp(b.r) }
+    r
+}
+
+/// En los archivos sueltos cada banda es un renglón, en el orden en que aparece.
+fn filas_de_renglones(f: Familia) -> Vec<DatoFila> needs { std.sys.Fs } {
+    let n: u64 = f.copias.len()
+    let huellas: Vec<Huella> = []
+    for c in f.copias {
+        huellas.push(if c.archivos.len() == 0 { .Otra } else { f.huellas.get_cloned(c.archivos[0].id) ?? .Otra })
+    }
+    let lugar: Map<str, u64> = Map.new()
+    let textos: Vec<str> = []
+    // De qué archivo salió cada renglón.
+    let origen: Vec<u64> = []
+    let orden: Vec<u64> = []
+    // Se empieza por la más nueva: su orden es el que se lee; lo que falte de las otras va atrás de su vecino.
+    // Los PDF van al final, porque cortan los párrafos en pedazos y un Word los tiene enteros.
+    let vueltas: Vec<u64> = []
+    let primera: u64 = mas_nueva(f)
+    for pdf in [false, true] {
+        if es_exportado(huellas[primera]) == pdf { vueltas.push(primera) }
+        for x in 0..n { if x != primera && es_exportado(huellas[x]) == pdf { vueltas.push(x) } }
+    }
+    let vistos: Vec<u64> = []
+    for x in vueltas {
+        if f.copias[x].archivos.len() == 0 { continue }
+        // Un video no tiene renglones.
+        if f.copias[x].archivos[0].peso > MAX_ADENTRO { continue }
+        let d: Vec<u8> = std.sys.Fs.read(f.ruta_de(x)) ?? []
+        let antes: Option<u64> = .None
+        for crudo in renglones_de(d.view_of()) {
+            let t: str = crudo.trim()
+            if t == "" { continue }
+            if lugar.get_cloned(t) is .Some(k) {
+                antes = .Some(k)
+                continue
+            }
+            if es_exportado(huellas[x]) {
+                let ya: bool = false
+                for y in vistos { if dice(huellas[y], t, huellas[x]) { ya = true } }
+                if ya { continue }
+            }
+            let k: u64 = textos.len()
+            lugar.insert(t.clone(), k)
+            textos.push(t)
+            origen.push(x)
+            let en: u64 = if antes is .Some(p) { posicion(orden, p) + 1 } else { 0 }
+            orden.insert(en, k) ?? ()
+            antes = .Some(k)
+            if textos.len() > 4000 { break }
+        }
+        vistos.push(x)
+    }
+    let r: Vec<DatoFila> = []
+    // Lo que falta de cada uno en cada otro, con la misma vara que el veredicto.
+    let faltan: Vec<Option<Set<str>>> = []
+    for x in 0..n { for y in 0..n { faltan.push(if x == y { .None } else { faltantes(huellas[x], huellas[y]) }) } }
+    for k in orden {
+        let p: str = pelar(textos[k])
+        let propio: Vec<bool> = [dice(h, textos[k], huellas[origen[k]]) for h in huellas]
+        let quien: Vec<bool> = propio.clone()
+        for x in 0..n { for y in 0..n {
+            if !propio[x] || quien[y] { continue }
+            if faltan[x * n + y] is .Some(z) && tiene_renglon(huellas[x], p) && !z.contains_str(p) { quien[y] = true }
+        } }
+        let cuantas: u64 = 0
+        for q in quien { if q { cuantas = cuantas + 1 } }
+        // Una viñeta o una raya sola no dice nada.
+        if cuantas == 0 { continue }
+        let e: str = ""
+        for q in quien { e.push(if !q { "0" } else if cuantas > 1 { "1" } else { "4" }) }
+        r.push(DatoFila { r: textos[k].clone(), e })
+    }
+    r
+}
+
+fn posicion(orden: Vec<u64>, k: u64) -> u64 {
+    for i in 0..orden.len() { if orden[i] == k { return i } }
+    orden.len() - 1
+}
+
+/// La página completa. Los nombres de archivo no pueden cerrar la etiqueta ni meter código.
+pub fn pagina(d: Datos) -> str needs { std.sys.Env } { con_plantilla(std.json.encode(d)) }
+pub fn pagina_de_busqueda(d: DatosBusqueda) -> str needs { std.sys.Env } { con_plantilla(std.json.encode(d)) }
+
+fn con_plantilla(datos: str) -> str needs { std.sys.Env } {
+    let seguro = std.json.encode(casa()).replace("<", "\\u003c")
+    PLANTILLA.replace("/*CASA*/''", seguro).replace("/*DATOS*/null", datos.replace("<", "\\u003c"))
+}

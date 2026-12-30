@@ -1,0 +1,75 @@
+namespace linaje
+
+/// Qué se busca: todo junto o una sola clase de cosas.
+@derive(Copy, Eq, Show)
+pub enum Clase { Todo, Carpetas, Documentos, Fotos, Medios, Otros }
+
+pub const CLASES: [Clase; 6] = [.Todo, .Carpetas, .Documentos, .Fotos, .Medios, .Otros]
+
+/// Cómo se nombra un montón de esa clase.
+pub fn Clase.nombre(c: Clase) -> str {
+    match c {
+        .Todo => "Todo", .Carpetas => "Carpetas", .Documentos => "Documentos", .Fotos => "Fotos",
+        .Medios => "Videos y música", .Otros => "Instaladores y otros",
+    }
+}
+
+/// Sirven las palabras de los dos idiomas, esté el programa en el que esté.
+pub fn clase_de_palabra(s: str) -> Option<Clase> {
+    match sin_acentos(s) {
+        "todo" | "all" | "everything" => .Some(.Todo),
+        "carpetas" | "carpeta" | "folders" | "folder" => .Some(.Carpetas),
+        "documentos" | "documento" | "docs" | "documents" | "document" => .Some(.Documentos),
+        "fotos" | "foto" | "imagen" | "photos" | "photo" => .Some(.Fotos),
+        "videos" | "video" | "canciones" | "songs" => .Some(.Medios),
+        "otros" | "others" | "other" => .Some(.Otros),
+        _ => .None,
+    }
+}
+
+/// Para qué sirve un archivo, según su extensión.
+@derive(Copy, Eq, Show)
+pub enum Tipo { Documento, Imagen, Video, Musica, Comprimido, Programa, Codigo, Desconocido }
+
+const DE_DOCUMENTO: [str; 26] = [
+    "doc", "docx", "docm", "odt", "rtf", "txt", "md", "pdf", "xls", "xlsx", "xlsm", "ods", "csv", "ppt", "pptx", "pps", "ppsx", "odp",
+    "epub", "mobi", "azw3", "tex", "pages", "numbers", "pub", "odg",
+]
+const DE_IMAGEN: [str; 22] = [
+    "jpg", "jpeg", "png", "webp", "heic", "gif", "bmp", "tif", "tiff", "svg", "avif", "raw", "cr2", "cr3", "nef", "arw", "dng", "ico",
+    "psd", "xcf", "ai", "kra",
+]
+const DE_VIDEO: [str; 14] = ["mp4", "mkv", "avi", "mov", "webm", "wmv", "flv", "m4v", "mpg", "mpeg", "3gp", "vob", "ogv", "srt"]
+const DE_MUSICA: [str; 13] = ["mp3", "wav", "flac", "ogg", "opus", "m4a", "aac", "wma", "mid", "midi", "aiff", "aif", "amr"]
+const DE_COMPRIMIDO: [str; 14] = ["zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "zst", "txz", "tbz2", "cab", "lz4", "lzh"]
+const DE_PROGRAMA: [str; 16] = [
+    "exe", "msi", "msix", "deb", "rpm", "appimage", "flatpak", "flatpakref", "snap", "dmg", "pkg", "apk", "jar", "iso", "img", "bat",
+]
+const DE_CODIGO: [str; 32] = [
+    "py", "c", "h", "cpp", "hpp", "cc", "java", "js", "mjs", "ts", "tsx", "jsx", "css", "html", "htm", "php", "sql", "sh", "ps1", "rs", "go",
+    "cs", "kt", "lua", "rb", "json", "xml", "yml", "yaml", "blood", "asm", "ipynb",
+]
+
+/// La extensión en minúsculas y sin el punto.
+pub fn extension(nombre: str) -> str {
+    let e: str = std.text.lower(std.path.extension(nombre) ?? "")
+    if e.starts_with(".") { e[1..e.len()].clone() } else { e }
+}
+
+pub fn tipo_de_archivo(nombre: str) -> Tipo {
+    let e: str = extension(nombre)
+    if esta(DE_DOCUMENTO[..], e) { return .Documento }
+    if esta(DE_IMAGEN[..], e) { return .Imagen }
+    if esta(DE_VIDEO[..], e) { return .Video }
+    if esta(DE_MUSICA[..], e) { return .Musica }
+    if esta(DE_COMPRIMIDO[..], e) { return .Comprimido }
+    if esta(DE_PROGRAMA[..], e) { return .Programa }
+    if esta(DE_CODIGO[..], e) { return .Codigo }
+    .Desconocido
+}
+
+pub fn clase_de_archivo(nombre: str) -> Clase {
+    match tipo_de_archivo(nombre) {
+        .Documento => .Documentos, .Imagen => .Fotos, .Video | .Musica => .Medios, _ => .Otros,
+    }
+}

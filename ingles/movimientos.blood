@@ -1,0 +1,144 @@
+// Generado por herramientas/generar.py a partir de ../movimientos.blood. No editar acá.
+namespace linaje_en
+
+/// Algo que Linaje cambió de lugar. Se anota antes de hacerlo, para poder deshacerlo aunque se corte la luz.
+@derive(std.Json)
+pub struct Movimiento {
+    /// Todo lo que se hizo de una vez lleva el mismo número: el momento en que empezó.
+    pub tanda: i64,
+    /// "papelera", "orden", "carpeta" (se creó), "anulado" (al final no se movió) o "deshecho".
+    pub que: str,
+    pub de: str,
+    /// Dónde quedó; "" si lo sabe solo la papelera del sistema.
+    pub a: str,
+}
+
+/// Dónde se anota, según el sistema.
+fn carpeta_de_registro() -> str needs { std.sys.Env } {
+    let c: str = casa()
+    match std.os.target() {
+        .Windows => "${carpeta_de_variable("LOCALAPPDATA", "${c}/AppData/Local")}/linaje",
+        .MacOs => "${c}/Library/Application Support/linaje",
+        _ => "${carpeta_de_variable("XDG_STATE_HOME", "${c}/.local/state")}/linaje",
+    }
+}
+
+fn registro() -> str needs { std.sys.Env } { "${carpeta_de_registro()}/movimientos.jsonl" }
+
+/// Guarda nombres de archivos y carpetas de la persona: nadie más tiene por qué leerla.
+pub fn crear_privada(p: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(p)? { return }
+    std.sys.Fs.make_dir_all(madre_de(p))?
+    try { std.sys.Fs.create_dir_mode(p, 448)? } catch { std.sys.IoError { kind, path } => { if kind != .Exists { fail std.sys.IoError { kind, path } } } }
+}
+
+/// Esto que se anotó al final no pasó. Si no se puede escribir, al deshacer se ve igual que sigue en su lugar.
+fn anular(tanda: i64, de: str, a: str) needs { std.sys.Env, std.sys.Fs } {
+    try { anotar(Movimiento { tanda, que: "anulado", de: de.clone(), a: a.clone() })? } catch { std.sys.IoError { .. } => () }
+}
+
+pub fn anotar(m: Movimiento) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    crear_privada(carpeta_de_registro())?
+    let fd: std.os.Fd = std.sys.Fs.open(registro(), .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, "${std.json.encode(m)}\n")?
+}
+
+/// Los renglones que se entienden; uno cortado a la mitad no arruina los demás.
+pub fn leer_movimientos(texto: str) -> Vec<Movimiento> {
+    let r: Vec<Movimiento> = []
+    for l in texto.lines() {
+        if l.trim() == "" { continue }
+        let m: Movimiento = std.json.decode<Movimiento>(l) catch { _ => { continue } }
+        r.push(move m)
+    }
+    r
+}
+
+/// La última tanda que todavía no se deshizo, sin lo que al final no se movió.
+pub fn ultima_tanda(todos: Vec<Movimiento>) -> Vec<Movimiento> {
+    let valen: Vec<bool> = Vec.filled(todos.len(), true)
+    let deshechas: Set<i64> = Set.new()
+    // La última anotación de cada cosa es la que cuenta: puede anularla o decir dónde quedó.
+    let lugar: Map<(i64, str), u64> = Map.new()
+    for i in 0..todos.len() {
+        let m = todos[i]
+        if m.que == "deshecho" { deshechas.insert(m.tanda) }
+        if m.que == "deshecho" || m.que == "anulado" { valen[i] = false }
+        // Una carpeta creada no viene de ningún lado: se la conoce por dónde está.
+        let k: (i64, str) = (m.tanda, if m.de == "" { "=${m.a}" } else { m.de.clone() })
+        if lugar.get_cloned(k) is .Some(j) { valen[j] = false }
+        lugar.insert(k, i)
+    }
+    let cual: Option<i64> = .None
+    for i in 0..todos.len() { if valen[i] && !deshechas.contains(todos[i].tanda) { cual = .Some(todos[i].tanda) } }
+    let .Some(t) = cual else { return [] }
+    [todos[i].clone() for i in 0..todos.len() if valen[i] && todos[i].tanda == t]
+}
+
+pub fn tanda_para_deshacer() -> Vec<Movimiento> needs { std.sys.Env, std.sys.Fs } {
+    ultima_tanda(leer_movimientos(std.sys.Fs.read_text(registro()) catch { _ => "" }))
+}
+
+/// Cambia algo de lugar sin pisar nunca lo que haya en el destino.
+pub fn mover(de: str, a: str) -> Result<(), str> needs { std.sys.Fs } {
+    if std.sys.Fs.exists(a) ?? true { return .Err("there is already something in ${std.path.file_name(a) ?? a}") }
+    try { std.sys.Fs.rename(de, a)? } catch { std.sys.IoError { kind, .. } => { return .Err(por_que(kind)) } }
+    .Ok(())
+}
+
+pub fn por_que(k: std.sys.IoKind) -> str {
+    match k {
+        .NotFound => "it is gone",
+        // Windows no deja mover lo que está abierto, y a veces lo cuenta así.
+        .Denied | .NotPermitted => if std.os.target() is .Windows { "I don't have permission, or another program has it open" } else { "I don't have permission" },
+        .Exists | .NotEmpty => "there is already something with that name",
+        .Other { code } => if code == std.os.EXDEV { "it is on another disk" } else if code == std.os.EBUSY { "another program has it open" } else { "the system did not let me" },
+        _ => "the system did not let me",
+    }
+}
+
+pub struct Deshecho { pub vueltos: u64, pub avisos: Vec<str> }
+
+/// Devuelve todo lo de una tanda a donde estaba, empezando por lo último.
+pub fn deshacer(tanda: Vec<Movimiento>) -> Deshecho needs { std.sys.Env, std.sys.Fs } {
+    let r = Deshecho { vueltos: 0, avisos: [] }
+    if tanda.len() == 0 { return r }
+    for k in 0..tanda.len() {
+        let m = tanda[tanda.len() - 1 - k]
+        let nombre: str = std.path.file_name(m.de) ?? m.de.clone()
+        if m.que == "carpeta" {
+            // Solo si quedó vacía: `remove` no borra una carpeta con cosas.
+            if carpeta_vacia(m.a) { let _ = try { std.sys.Fs.remove_tree(m.a)? } catch { std.sys.IoError { .. } => () } }
+            continue
+        }
+        if m.a == "" {
+            // Si sigue en su lugar, el sistema nunca lo llegó a mover.
+            if std.sys.Fs.exists(m.de) ?? false { continue }
+            r.avisos.push("${nombre} is in the system trash: restore it from there.")
+            continue
+        }
+        if !(std.sys.Fs.exists(m.a) ?? false) {
+            // Si está en su lugar es porque nunca se llegó a mover.
+            if !(std.sys.Fs.exists(m.de) ?? false) { r.avisos.push("${nombre} is no longer where I left it.") }
+            continue
+        }
+        let madre: str = madre_de(m.de)
+        let _ = try { std.sys.Fs.make_dir_all(madre)? } catch { std.sys.IoError { .. } => () }
+        match mover(m.a, m.de) {
+            .Ok(_) => {
+                r.vueltos = r.vueltos + 1
+                if m.que == "papelera" { olvidar_en_papelera(m.a) }
+            },
+            .Err(e) => { r.avisos.push("I could not put ${nombre} back: ${e}. It is in ${m.a}") },
+        }
+    }
+    let fin = Movimiento { tanda: tanda[0].tanda, que: "deshecho", de: "", a: "" }
+    try { anotar(fin)? } catch { std.sys.IoError { .. } => { r.avisos.push("I could not write down that this was already undone.") } }
+    r
+}
+
+fn carpeta_vacia(p: str) -> bool needs { std.sys.Fs } {
+    let l = std.sys.Fs.list_lossless(p) catch { std.sys.IoError { .. } => { return false } }
+    l.entries.len() == 0 && l.invalid.len() == 0
+}

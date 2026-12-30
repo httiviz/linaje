@@ -1,0 +1,791 @@
+// Generado por herramientas/generar.py a partir de ../pantalla.blood. No editar acá.
+namespace linaje_en
+
+// La pantalla de la terminal. Acá está lo que se ve y lo que hace cada tecla; el trabajo de verdad va en trabajador.blood.
+
+/// Lo que la pantalla le pide al trabajador. Siempre de a una cosa.
+pub enum Tarea {
+    Revisar { raiz: str, clase: Clase },
+    Detallar { rutas: Vec<str>, clase: Clase },
+    /// Cada una con el grupo del que sale.
+    Limpiar { lista: Vec<Sacar> },
+    Proponer { base: str },
+    Acomodar { propuesta: Propuesta },
+    Deshacer,
+    /// Guarda el informe web de un grupo y lo abre en el navegador.
+    Informe { rutas: Vec<str>, clase: Clase },
+}
+
+pub struct Sacar { pub ruta: str, pub grupo: Vec<str>, pub clase: Clase, pub peso: u64 }
+
+/// Lo que contesta el trabajador.
+pub enum Novedad {
+    Avance { numero: u64, que: str, hecho: u64, total: u64 },
+    Revisado { numero: u64, mirados: u64, ilegibles: u64, casos: Vec<Caso> },
+    Detallado { numero: u64, texto: str },
+    Limpiado { numero: u64, sacadas: Vec<str>, liberado: u64, avisos: Vec<str> },
+    Propuesto { numero: u64, propuesta: Propuesta },
+    Terminado { numero: u64, texto: str, avisos: Vec<str> },
+    Fallo { numero: u64, texto: str },
+    /// Clic en un renglón.
+    Clic { cual: u64 },
+    /// Clic en una sección de los resultados.
+    Solapa { cual: Clase },
+    /// Clic en uno de los dos botones de abajo de una pregunta.
+    Boton { si: bool },
+}
+
+@derive(Copy, Eq, Show)
+pub enum Vista { Inicio, Trabajando, Resultados, Grupo, Detalle, Orden, Ayuda }
+
+/// Las listas del inicio: la primera es corta y las otras dos se abren desde ahí.
+@derive(Copy, Eq, Show)
+pub enum Menu { Principal, Parte, Ordenar }
+
+/// Lo que se puede elegir adentro de un grupo: tildar una copia que sobra, o una acción.
+@derive(Copy, Eq, Show)
+pub enum Foco { Copia { cual: u64 }, Papelera, Cambios, Informe, Carpeta, Volver }
+
+/// Qué pasa al elegir una opción del inicio.
+pub enum Quehacer {
+    Revisar { raiz: str, clase: Clase },
+    /// Completa la ruta que se está escribiendo.
+    Seguir { hasta: str },
+    Abrir { menu: Menu },
+    Ordenar { base: str },
+    Deshacer,
+    Ayuda,
+    Idioma,
+    Salir,
+}
+
+pub struct Opcion { pub titulo: str, pub nota: str, pub grupo: str, pub hace: Quehacer }
+
+/// Un cartel encima de todo: una pregunta si `si` tiene una tarea, o un aviso si no.
+pub struct Cartel { pub titulo: str, pub lineas: Vec<str>, pub si: Option<Tarea>, pub boton: str, pub en_si: bool }
+
+pub struct Pantalla {
+    pub vista: Vista,
+    /// A dónde se vuelve al terminar o cortar el trabajo en curso.
+    volver: Vista,
+    casa: str,
+    lugares: Vec<Conocida>,
+    pub menu: Menu,
+    pub consulta: str,
+    pub opciones: Vec<Opcion>,
+    pub elegida: u64,
+    /// Qué se está haciendo, y cuánto va.
+    haciendo: str,
+    que: str,
+    hecho: u64,
+    total: u64,
+    /// El número de la última tarea pedida: lo que llegue de otra ya no interesa.
+    pub numero: u64,
+    pub pendiente: Option<Tarea>,
+    donde: str,
+    mirados: u64,
+    ilegibles: u64,
+    pub casos: Vec<Caso>,
+    pub solapa: Clase,
+    pub filtro: str,
+    filtrando: bool,
+    pub fila: u64,
+    pub marcadas: Set<str>,
+    /// Ya se mandó algo a la papelera desde esta búsqueda.
+    saque: bool,
+    /// Adentro de un grupo: cuál es, dónde está el cursor y qué copias están tildadas para sacar.
+    caso: u64,
+    pub foco: u64,
+    pub tildadas: Set<str>,
+    /// Lo que se está leyendo y cuánto se bajó.
+    texto: str,
+    corrido: u64,
+    propuesta: Option<Propuesta>,
+    /// De los dos botones de abajo, el cursor está en "Ordenar".
+    pub en_ordenar: bool,
+    pub cartel: Option<Cartel>,
+    pub aviso: str,
+    /// Se cierra para volver a abrirse en el otro idioma.
+    pub otro_idioma: bool,
+}
+
+pub fn Pantalla.nueva() -> Pantalla needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    let s = Pantalla {
+        vista: .Inicio, volver: .Inicio, casa: casa(), lugares: lugares(), menu: .Principal, consulta: "", opciones: [], elegida: 0, haciendo: "", que: "", hecho: 0,
+        total: 0, numero: 0, pendiente: .None, donde: "", mirados: 0, ilegibles: 0, casos: [], solapa: .Todo, filtro: "", filtrando: false, fila: 0,
+        marcadas: Set.new(), saque: false, caso: 0, foco: 0, tildadas: Set.new(), texto: "", corrido: 0, propuesta: .None, en_ordenar: true, cartel: .None, aviso: "", otro_idioma: false,
+    }
+    s.buscar_opciones()
+    s
+}
+
+// ---------- el inicio ----------
+
+fn que_incluye(c: Clase) -> str {
+    match c {
+        .Todo => "folders, documents, photos, videos and the rest",
+        .Carpetas => "the ones copied whole",
+        .Documentos => "even if you renamed them",
+        .Fotos => "also the same photo at another size",
+        .Medios => "identical files",
+        .Otros => "programs, archives and the rest",
+    }
+}
+
+/// Rehace la lista del inicio según lo que se haya escrito.
+fn Pantalla.buscar_opciones(mut s: Pantalla) needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    s.elegida = 0
+    let q: str = s.consulta.trim()
+    if q.starts_with("~") || q.contains("/") || q.contains("\\") {
+        s.opciones = opciones_de_ruta(a_barras(q), s.casa)
+        return
+    }
+    let t: Vec<Movimiento> = tanda_para_deshacer()
+    let deshacer = Opcion { titulo: "Undo the last change", nota: contar_tanda(t), grupo: "", hace: .Deshacer }
+    let salir = Opcion { titulo: "Quit", nota: "", grupo: "", hace: .Salir }
+    let partes: Vec<Opcion> = opciones_de_parte(s.lugares, s.casa)
+    let ordenar: Vec<Opcion> = opciones_de_ordenar(s.lugares, s.casa)
+    if q == "" {
+        s.opciones = match s.menu {
+            .Parte => partes,
+            .Ordenar => ordenar,
+            .Principal => [
+                Opcion { titulo: "Find what is repeated", nota: "in your whole home folder; only looks", grupo: "", hace: .Revisar { raiz: s.casa.clone(), clase: .Todo } },
+                Opcion { titulo: "Look in just one part", nota: "only photos, only one folder...", grupo: "", hace: .Abrir { menu: .Parte } },
+                Opcion { titulo: "Tidy loose files", nota: "each one to the folder for its type", grupo: "", hace: .Abrir { menu: .Ordenar } },
+            ],
+        }
+        if s.menu == .Principal {
+            if t.len() > 0 { s.opciones.push(deshacer) }
+            s.opciones.push(Opcion { titulo: "Help", nota: "how it works, in one page", grupo: "", hace: .Ayuda })
+            s.opciones.push(Opcion { titulo: "Español", nota: "usar Linaje en español", grupo: "", hace: .Idioma })
+            s.opciones.push(salir)
+        } else { s.opciones.push(Opcion { titulo: "Back", nota: "", grupo: " ", hace: .Abrir { menu: .Principal } }) }
+        return
+    }
+    let todas: Vec<Opcion> = [Opcion { titulo: "Everything of mine", nota: que_incluye(.Todo), grupo: "", hace: .Revisar { raiz: s.casa.clone(), clase: .Todo } }]
+    for o in partes { todas.push(o.clone()) }
+    for o in ordenar { if o.hace is .Ordenar { .. } { todas.push(Opcion { titulo: "Tidy ${o.titulo}", nota: o.nota.clone(), grupo: "", hace: o.hace.clone() }) } }
+    if t.len() > 0 { todas.push(deshacer) }
+    todas.push(Opcion { titulo: "Help", nota: "how it works, in one page", grupo: "", hace: .Ayuda })
+    todas.push(Opcion { titulo: "Español", nota: "usar Linaje en español", grupo: "", hace: .Idioma })
+    todas.push(salir)
+    // Escribiendo se puede pedir también una clase en un lugar: "fotos descargas".
+    for c in CLASES { if c != .Todo { for l in s.lugares {
+        todas.push(Opcion {
+            titulo: "${c.nombre()} in ${l.nombre}", nota: corta(l.ruta, s.casa), grupo: "", hace: .Revisar { raiz: l.ruta.clone(), clase: c },
+        })
+    } } }
+    for l in s.lugares { if !se_ofrece_ordenar(l) {
+        todas.push(Opcion { titulo: "Tidy ${l.nombre}", nota: corta(l.ruta, s.casa), grupo: "", hace: .Ordenar { base: l.ruta.clone() } })
+    } }
+    let fichas: Vec<tui.CommandSpec> = []
+    for i in 0..todas.len() {
+        fichas.push(tui.CommandSpec { id: i.to_u32(), title: sin_acentos(todas[i].titulo), hint: sin_acentos(todas[i].nota), shortcut: "", group: "" })
+    }
+    let cuales: Vec<u64> = []
+    tui.filter_commands(fichas, sin_acentos(q), mut cuales)
+    s.opciones = []
+    let vistas: Set<str> = Set.new()
+    for i in cuales { if vistas.insert("${todas[i].titulo}/${todas[i].nota}") {
+        let o: Opcion = todas[i].clone()
+        o.grupo = ""
+        s.opciones.push(o)
+    } }
+}
+
+/// "¿Qué parte reviso?": un tipo de archivo en toda la carpeta personal, o todo en un solo lugar.
+fn opciones_de_parte(lugares: Vec<Conocida>, casa: str) -> Vec<Opcion> {
+    let r: Vec<Opcion> = []
+    for c in CLASES { if c != .Todo {
+        r.push(Opcion { titulo: c.nombre(), nota: que_incluye(c), grupo: "One type of file, in your whole home folder", hace: .Revisar { raiz: casa.clone(), clase: c } })
+    } }
+    for l in lugares {
+        r.push(Opcion { titulo: l.nombre.clone(), nota: corta(l.ruta, casa), grupo: "Everything there is in one place", hace: .Revisar { raiz: l.ruta.clone(), clase: .Todo } })
+    }
+    r.push(Opcion { titulo: "Another folder", nota: "browse to it or type its path", grupo: "Everything there is in one place", hace: .Seguir { hasta: "~/" } })
+    r
+}
+
+fn se_ofrece_ordenar(l: Conocida) -> bool { l.clave == "descargas" || l.clave == "escritorio" }
+
+fn opciones_de_ordenar(lugares: Vec<Conocida>, casa: str) -> Vec<Opcion> {
+    let r: Vec<Opcion> = []
+    for l in lugares { if se_ofrece_ordenar(l) {
+        r.push(Opcion { titulo: l.nombre.clone(), nota: "its loose files, by type", grupo: "", hace: .Ordenar { base: l.ruta.clone() } })
+    } }
+    r.push(Opcion { titulo: "Home folder", nota: "loose files, to Documents, Pictures...", grupo: "", hace: .Ordenar { base: casa.clone() } })
+    r.push(Opcion { titulo: "Another folder", nota: "browse to it or type its path", grupo: "", hace: .Seguir { hasta: "~/" } })
+    r
+}
+
+fn Pantalla.abrir_menu(mut s: Pantalla, m: Menu) needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    s.menu = m
+    s.consulta = ""
+    s.buscar_opciones()
+}
+
+/// Mientras se escribe una ruta: qué se puede hacer con ella, y las carpetas que siguen.
+fn opciones_de_ruta(q: str, casa: str) -> Vec<Opcion> needs { std.sys.Fs } {
+    let entera: str = if q == "~" { "${casa}/" } else if q.starts_with("~/") { "${casa}${q[1..q.len()]}" } else { q.clone() }
+    let r: Vec<Opcion> = []
+    let sin: str = entera.clone()
+    while sin.len() > 1 && sin.ends_with("/") && !sin.ends_with(":/") { sin = sin[0..sin.len() - 1].clone() }
+    if es_carpeta(sin) {
+        let c: str = corta(sin, casa)
+        r.push(Opcion { titulo: "Look for copies in ${c}", nota: "of every kind", grupo: "With this folder", hace: .Revisar { raiz: sin.clone(), clase: .Todo } })
+        r.push(Opcion { titulo: "Tidy ${c}", nota: "its loose files, by type", grupo: "With this folder", hace: .Ordenar { base: sin.clone() } })
+    }
+    let corte: u64 = entera.rfind("/") ?? 0
+    let madre: str = if corte == 0 { "/" } else { entera[0..corte].clone() }
+    if madre.ends_with(":") { madre = "${madre}/" }
+    let empieza: str = sin_acentos(entera[std.num.min(corte + 1, entera.len())..entera.len()])
+    for e in std.sys.Fs.list(madre) ?? [] {
+        if e.kind != .Dir || !sin_acentos(e.name).starts_with(empieza) || (e.name.starts_with(".") && !empieza.starts_with(".")) { continue }
+        let ruta: str = if madre.ends_with("/") { "${madre}${e.name}" } else { "${madre}/${e.name}" }
+        r.push(Opcion { titulo: e.name.clone(), nota: "", grupo: "Go into", hace: .Seguir { hasta: "${corta(ruta, casa)}/" } })
+    }
+    r
+}
+
+fn es_carpeta(p: str) -> bool needs { std.sys.Fs } {
+    let s = std.sys.Fs.stat(p) catch { std.sys.IoError { .. } => { return false } }
+    s.kind == .Dir
+}
+
+// ---------- las teclas ----------
+
+fn Pantalla.pedir(mut s: Pantalla, haciendo: str, volver: Vista, move t: Tarea) {
+    s.numero = s.numero + 1
+    s.pendiente = .Some(t)
+    s.haciendo = haciendo.clone()
+    s.volver = volver
+    s.vista = .Trabajando
+    s.que = "Starting"
+    s.hecho = 0
+    s.total = 0
+    s.aviso = ""
+}
+
+fn Pantalla.elegir(mut s: Pantalla) -> tui.Action needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    if s.elegida >= s.opciones.len() { return .None }
+    let hace: Quehacer = s.opciones[s.elegida].hace.clone()
+    match hace {
+        .Revisar { raiz, clase } => {
+            let c: str = corta(raiz, s.casa)
+            let que: str = if clase == .Todo { "Looking for copies" } else { "${clase.nombre()}: looking for copies" }
+            s.donde = c.clone()
+            s.pedir("${que} in ${c}", .Inicio, .Revisar { raiz: raiz.clone(), clase })
+        },
+        .Seguir { hasta } => {
+            s.consulta = hasta.clone()
+            s.buscar_opciones()
+        },
+        .Ordenar { base } => { s.pedir("Looking at ${corta(base, s.casa)}", .Inicio, .Proponer { base: base.clone() }) },
+        .Deshacer => {
+            let t: Vec<Movimiento> = tanda_para_deshacer()
+            let l: Vec<str> = [contar_tanda(t), ""]
+            for m in t { if m.de != "" && l.len() < 8 { l.push(corta(m.de, s.casa)) } }
+            s.cartel = .Some(Cartel { titulo: "Put everything back?", lineas: l, si: .Some(.Deshacer), boton: "Put back", en_si: true })
+        },
+        .Abrir { menu } => { s.abrir_menu(menu) },
+        .Ayuda => { s.vista = .Ayuda },
+        .Idioma => {
+            s.otro_idioma = true
+            return .Quit
+        },
+        .Salir => { return .Quit },
+    }
+    .Redraw
+}
+
+/// Los casos de la solapa actual que pasan el filtro.
+pub fn Pantalla.visibles(s: Pantalla) -> Vec<u64> {
+    let q: str = sin_acentos(s.filtro)
+    let r: Vec<u64> = []
+    for i in 0..s.casos.len() {
+        let c = s.casos[i]
+        if s.solapa != .Todo && c.clase != s.solapa { continue }
+        let va: bool = q == ""
+        if !va { for x in c.copias { if sin_acentos(x.ruta).contains(q) { va = true } } }
+        if va { r.push(i) }
+    }
+    r
+}
+
+fn Pantalla.solapas(s: Pantalla) -> Vec<Clase> {
+    let r: Vec<Clase> = [.Todo]
+    for c in CLASES { if c != .Todo {
+        let hay: bool = false
+        for x in s.casos { if x.clase == c { hay = true } }
+        if hay { r.push(c) }
+    } }
+    r
+}
+
+/// Marca las que sobran de un caso, o las desmarca si ya estaban todas.
+fn Pantalla.marcar_caso(mut s: Pantalla, i: u64) {
+    let rutas: Vec<str> = [x.ruta.clone() for x in s.casos[i].copias if x.sobra]
+    if rutas.len() == 0 {
+        s.aviso = "None of these is surely extra. Press Enter to see why."
+        return
+    }
+    let todas: bool = true
+    for r in rutas { if !s.marcadas.contains_str(r) { todas = false } }
+    for r in rutas { if todas { let _ = s.marcadas.remove(r) } else { s.marcadas.insert(r.clone()) } }
+}
+
+/// Lo que se lleva el botón de arriba de los resultados: lo marcado o, si no se marcó nada, todo lo que es idéntico
+/// a otra copia que queda. Las versiones viejas hay que elegirlas.
+pub fn Pantalla.para_limpiar(s: Pantalla) -> Vec<Sacar> {
+    if s.marcadas.len() > 0 { return s.sacar(s.marcadas) }
+    let rutas: Set<str> = Set.new()
+    for i in s.visibles() { for x in s.casos[i].copias { if x.sobra && x.nivel == .Libre { rutas.insert(x.ruta.clone()) } } }
+    s.sacar(rutas)
+}
+
+fn Pantalla.sacar(s: Pantalla, rutas: Set<str>) -> Vec<Sacar> {
+    let lista: Vec<Sacar> = []
+    for c in s.casos {
+        let grupo: Vec<str> = [x.ruta.clone() for x in c.copias]
+        for x in c.copias { if rutas.contains_str(x.ruta) { lista.push(Sacar { ruta: x.ruta.clone(), grupo: grupo.clone(), clase: c.clase, peso: x.peso }) } }
+    }
+    lista
+}
+
+pub fn peso_de(l: Vec<Sacar>) -> u64 {
+    let n: u64 = 0
+    for x in l { n = n + x.peso }
+    n
+}
+
+fn Pantalla.preguntar_limpiar(mut s: Pantalla, lista: Vec<Sacar>) {
+    if lista.len() == 0 {
+        s.aviso = "Nothing is chosen to remove."
+        return
+    }
+    let viejas: u64 = 0
+    for c in s.casos { for x in c.copias { if x.nivel != .Libre { for y in lista { if y.ruta == x.ruta { viejas = viejas + 1 } } } } }
+    let l: Vec<str> = ["It frees ${tamano(peso_de(lista))}, and one copy of each thing stays.", "I compare again before moving: if something changed, I leave it.", if papelera_se_deshace() { "You can undo it later from the start screen." } else { "If you change your mind, restore it from the trash." }]
+    if viejas > 0 { l.push("Careful: ${cuantos(viejas, "is an old version, not an identical copy", "are old versions, not identical copies")}.") }
+    s.cartel = .Some(Cartel {
+        titulo: "Send ${cuantos(lista.len(), "copy", "copies")} to the trash?", lineas: l, si: .Some(.Limpiar { lista: lista.clone() }), boton: "Yes, to the trash", en_si: false,
+    })
+}
+
+/// Cuántos renglones hay antes de los grupos: el botón de limpiar, si hay qué.
+pub fn Pantalla.botones(s: Pantalla) -> u64 { if s.para_limpiar().len() > 0 { 1 } else { 0 } }
+
+/// El grupo elegido en los resultados. `.None` si el cursor está en el botón.
+pub fn Pantalla.grupo_elegido(s: Pantalla) -> Option<u64> {
+    let v: Vec<u64> = s.visibles()
+    let b: u64 = s.botones()
+    if s.fila < b || s.fila - b >= v.len() { .None } else { .Some(v[s.fila - b]) }
+}
+
+fn Pantalla.elegir_resultado(mut s: Pantalla) {
+    if s.grupo_elegido() is .Some(i) { s.abrir_grupo(i) } else { s.preguntar_limpiar(s.para_limpiar()) }
+}
+
+// ---------- un grupo ----------
+
+/// Entra a un grupo con las que sobran ya tildadas y el cursor en la primera acción.
+fn Pantalla.abrir_grupo(mut s: Pantalla, i: u64) {
+    s.caso = i
+    s.vista = .Grupo
+    s.tildadas = Set.new()
+    for x in s.casos[i].copias { if x.sobra { s.tildadas.insert(x.ruta.clone()) } }
+    s.foco = 0
+    let l: Vec<Foco> = s.focos()
+    while s.foco + 1 < l.len() && l[s.foco] is .Copia { .. } { s.foco = s.foco + 1 }
+}
+
+/// Lo que se puede elegir en el grupo, de arriba para abajo.
+pub fn Pantalla.focos(s: Pantalla) -> Vec<Foco> {
+    let r: Vec<Foco> = []
+    if s.caso >= s.casos.len() { return r }
+    let c = s.casos[s.caso]
+    let distintas: bool = false
+    for k in 0..c.copias.len() {
+        if c.copias[k].sobra { r.push(.Copia { cual: k }) }
+        if c.copias[k].nivel != .Libre { distintas = true }
+    }
+    if r.len() > 0 { r.push(.Papelera) }
+    if distintas { r.push(.Cambios) }
+    r.push(.Informe)
+    r.push(.Carpeta)
+    r.push(.Volver)
+    r
+}
+
+/// De qué copia se abre la carpeta: la que está bajo el cursor, la primera que sobra o la primera.
+pub fn Pantalla.copia_a_abrir(s: Pantalla) -> u64 {
+    let c = s.casos[s.caso]
+    let l: Vec<Foco> = s.focos()
+    if s.foco < l.len() && l[s.foco] is .Copia { cual } { return cual }
+    for k in 0..c.copias.len() { if c.copias[k].sobra { return k } }
+    0
+}
+
+fn Pantalla.elegir_en_grupo(mut s: Pantalla) needs { std.sys.Env, std.sys.Process } {
+    let l: Vec<Foco> = s.focos()
+    if s.foco >= l.len() { return }
+    let rutas: Vec<str> = [x.ruta.clone() for x in s.casos[s.caso].copias]
+    let clase: Clase = s.casos[s.caso].clase
+    match l[s.foco] {
+        .Copia { cual } => {
+            let ruta: str = rutas[cual].clone()
+            if s.tildadas.contains_str(ruta) { let _ = s.tildadas.remove(ruta) } else { let _ = s.tildadas.insert(ruta) }
+        },
+        .Papelera => { s.preguntar_limpiar(s.sacar(s.tildadas)) },
+        .Cambios => {
+            s.corrido = 0
+            s.pedir("Comparing ${s.casos[s.caso].copias[0].nombre}", .Grupo, .Detallar { rutas, clase })
+        },
+        .Informe => { s.pedir("Building the report", .Grupo, .Informe { rutas, clase }) },
+        .Carpeta => { s.abrir_carpeta(s.caso, s.copia_a_abrir()) },
+        .Volver => { s.vista = .Resultados },
+    }
+}
+
+fn mover_en(n: u64, cuantos: u64, paso: i64) -> u64 {
+    if cuantos == 0 { return 0 }
+    std.num.clamp(n.to_i64() + paso, 0, cuantos.to_i64() - 1).to_u64()
+}
+
+/// Cuánto pide moverse una tecla o la rueda, si es de moverse.
+fn paso_de(ev: terminal.Event) -> Option<i64> {
+    match ev {
+        .Key { code, kind, .. } => {
+            if kind == terminal.KEY_RELEASE { return .None }
+            if code == terminal.KEY_UP { .Some(-1) } else if code == terminal.KEY_DOWN { .Some(1) }
+            else if code == terminal.KEY_PAGE_UP { .Some(-10) } else if code == terminal.KEY_PAGE_DOWN { .Some(10) }
+            else if code == terminal.KEY_HOME { .Some(-1000000) } else if code == terminal.KEY_END { .Some(1000000) } else { .None }
+        },
+        .Mouse { kind, .. } => if kind == terminal.MOUSE_SCROLL_UP { .Some(-3) } else if kind == terminal.MOUSE_SCROLL_DOWN { .Some(3) } else { .None },
+        _ => .None,
+    }
+}
+
+/// Escribe en una casilla. Devuelve si cambió algo.
+fn escribir(mut donde: str, ev: terminal.Event, rx: [u8]) -> bool {
+    match ev {
+        .Key { code, mods, kind, .. } => {
+            if kind == terminal.KEY_RELEASE { return false }
+            if code == terminal.KEY_BACKSPACE {
+                if donde == "" { return false }
+                let j: u64 = donde.len() - 1
+                while j > 0 && !donde.is_char_boundary(j) { j = j - 1 }
+                donde = donde[0..j].clone()
+                return true
+            }
+            if code == 'u' && mods == terminal.MOD_CTRL {
+                donde = ""
+                return true
+            }
+            if code < 32 || code == 127 || mods & (terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER) != 0 { return false }
+            // Las teclas que no escriben nada (F1, Insert) usan números de afuera de las letras.
+            if code > 1114111 || (code >= 55296 && code <= 63743) { return false }
+            donde.push_scalar(code)
+            true
+        },
+        .Paste { span } => {
+            let desde: u64 = span.off.to_u64()
+            for l in limpio(str.from_utf8_lossy(rx[desde..desde + span.len.to_u64()])).lines() {
+                donde.push(l.trim())
+                break
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+pub fn Pantalla.al_teclear(mut s: Pantalla, ev: terminal.Event, rx: [u8]) -> tui.Action
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process }
+{
+    let tecla: u32 = 0
+    let mods: u8 = 0
+    if ev is .Key { code, mods: m, kind, .. } {
+        if kind == terminal.KEY_RELEASE { return .None }
+        tecla = code
+        mods = m
+    }
+    if tecla == 'c' && mods == terminal.MOD_CTRL { return .Quit }
+    if tecla != 0 && s.vista != .Trabajando { s.aviso = "" }
+    if s.cartel is .Some(_) { return s.tecla_del_cartel(tecla) }
+    match s.vista {
+        .Inicio => {
+            if tecla == terminal.KEY_ENTER || (tecla == terminal.KEY_TAB && s.consulta.contains("/")) { return s.elegir() }
+            if tecla == terminal.KEY_ESCAPE {
+                // Esc vuelve un paso: borra lo escrito, sale de la lista de adentro y recién ahí cierra.
+                if s.consulta == "" && s.menu == .Principal { return .Quit }
+                s.abrir_menu(if s.consulta == "" { .Principal } else { s.menu })
+                return .Redraw
+            }
+            if paso_de(ev) is .Some(p) {
+                // De la primera para arriba se pasa a la última, y al revés.
+                let ultima: u64 = s.opciones.len() - std.num.min(s.opciones.len(), 1)
+                s.elegida = if p == -1 && s.elegida == 0 { ultima } else if p == 1 && s.elegida == ultima { 0 } else { mover_en(s.elegida, s.opciones.len(), p) }
+            }
+            else if escribir(mut s.consulta, ev, rx) { s.buscar_opciones() }
+            else { return .None }
+        },
+        .Trabajando => {
+            if tecla != terminal.KEY_ESCAPE { return .None }
+            s.numero = s.numero + 1
+            s.vista = s.volver
+            s.aviso = "Stopped."
+        },
+        .Resultados => { return s.tecla_en_resultados(ev, rx, tecla) },
+        .Grupo => { return s.tecla_en_grupo(ev, tecla) },
+        .Detalle => {
+            if paso_de(ev) is .Some(p) { s.corrido = std.num.max(s.corrido.to_i64() + p, 0).to_u64() }
+            else if tecla == terminal.KEY_ESCAPE || tecla == terminal.KEY_LEFT || tecla == terminal.KEY_ENTER { s.vista = .Grupo }
+            else if tecla == 'q' { return .Quit }
+            else { return .None }
+        },
+        .Orden => {
+            if tecla == terminal.KEY_LEFT || tecla == terminal.KEY_RIGHT || tecla == terminal.KEY_TAB { s.en_ordenar = !s.en_ordenar }
+            else if paso_de(ev) is .Some(p) { s.corrido = std.num.max(s.corrido.to_i64() + p, 0).to_u64() }
+            else if tecla == terminal.KEY_ESCAPE || tecla == 'n' { s.contestar_orden(false) }
+            else if tecla == terminal.KEY_ENTER { s.contestar_orden(s.en_ordenar) }
+            else if tecla == 's' || tecla == 'y' { s.contestar_orden(true) }
+            else { return .None }
+        },
+        .Ayuda => {
+            if paso_de(ev) is .Some(p) { s.corrido = std.num.max(s.corrido.to_i64() + p, 0).to_u64() }
+            else if tecla != 0 {
+                s.vista = .Inicio
+                s.corrido = 0
+            } else { return .None }
+        },
+    }
+    .Redraw
+}
+
+fn Pantalla.contestar_orden(mut s: Pantalla, si: bool) {
+    s.vista = .Inicio
+    let .Some(p) = s.propuesta.clone() else { return }
+    if si && p.cuantos() > 0 { s.pedir("Tidying ${corta(p.base, s.casa)}", .Inicio, .Acomodar { propuesta: p }) }
+    else if p.cuantos() > 0 { s.aviso = "I moved nothing." }
+}
+
+fn Pantalla.tecla_del_cartel(mut s: Pantalla, tecla: u32) -> tui.Action {
+    let .Some(c) = s.cartel.clone() else { return .None }
+    if tecla == 0 { return .None }
+    if c.si is .None {
+        s.cartel = .None
+        return .Redraw
+    }
+    if tecla == terminal.KEY_LEFT || tecla == terminal.KEY_RIGHT || tecla == terminal.KEY_TAB {
+        c.en_si = !c.en_si
+        s.cartel = .Some(c)
+        return .Redraw
+    }
+    let si: bool = tecla == 's' || tecla == 'S' || tecla == 'y' || tecla == 'Y' || (tecla == terminal.KEY_ENTER && c.en_si)
+    let no: bool = tecla == 'n' || tecla == 'N' || tecla == terminal.KEY_ESCAPE || (tecla == terminal.KEY_ENTER && !c.en_si)
+    if !si && !no { return .None }
+    s.contestar(si)
+    .Redraw
+}
+
+fn Pantalla.contestar(mut s: Pantalla, si: bool) {
+    let .Some(c) = s.cartel.clone() else { return }
+    s.cartel = .None
+    let .Some(t) = c.si.clone() else { return }
+    if si {
+        let vuelta: Vista = s.vista
+        s.pedir(if t is .Limpiar { .. } { "Moving to the trash" } else { "Putting back" }, vuelta, move t)
+    } else { s.aviso = "I moved nothing." }
+}
+
+fn Pantalla.tecla_en_resultados(mut s: Pantalla, ev: terminal.Event, rx: [u8], tecla: u32) -> tui.Action needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let filas: u64 = s.botones() + s.visibles().len()
+    if s.filtrando {
+        if tecla == terminal.KEY_ENTER { s.filtrando = false }
+        else if tecla == terminal.KEY_ESCAPE {
+            s.filtrando = false
+            s.filtro = ""
+        }
+        else if paso_de(ev) is .Some(p) { s.fila = mover_en(s.fila, filas, p) }
+        else if escribir(mut s.filtro, ev, rx) { s.fila = 0 }
+        else { return .None }
+        return .Redraw
+    }
+    if paso_de(ev) is .Some(p) {
+        s.fila = mover_en(s.fila, filas, p)
+        return .Redraw
+    }
+    if tecla == terminal.KEY_ESCAPE {
+        if s.filtro != "" { s.filtro = "" } else if s.marcadas.len() > 0 { s.marcadas = Set.new() } else {
+            s.vista = .Inicio
+            s.abrir_menu(.Principal)
+        }
+        s.fila = 0
+    }
+    else if tecla == terminal.KEY_ENTER { if filas == 0 { s.vista = .Inicio } else { s.elegir_resultado() } }
+    else if tecla == terminal.KEY_TAB || tecla == terminal.KEY_RIGHT { s.cambiar_solapa(1) }
+    else if tecla == terminal.KEY_LEFT { s.cambiar_solapa(-1) }
+    else if tecla == ' ' { if s.grupo_elegido() is .Some(i) {
+        // Marcar la primera puede hacer aparecer el botón, y desmarcar la última sacarlo: el cursor sigue en el mismo grupo.
+        let antes: u64 = s.botones()
+        s.marcar_caso(i)
+        s.fila = s.fila + s.botones() - antes
+        if s.aviso == "" { s.fila = mover_en(s.fila, s.botones() + s.visibles().len(), 1) }
+    } }
+    else if tecla == 'p' { s.preguntar_limpiar(s.para_limpiar()) }
+    else if tecla == 'o' { if s.grupo_elegido() is .Some(i) { s.abrir_carpeta(i, 0) } }
+    else if tecla == '/' { s.filtrando = true }
+    else if tecla == 'q' { return .Quit }
+    else { return .None }
+    .Redraw
+}
+
+fn Pantalla.cambiar_solapa(mut s: Pantalla, paso: i64) {
+    let l: Vec<Clase> = s.solapas()
+    let k: i64 = 0
+    for i in 0..l.len() { if l[i] == s.solapa { k = i.to_i64() } }
+    let n: i64 = l.len().to_i64()
+    s.solapa = l[((k + paso + n) % n).to_u64()]
+    s.fila = 0
+}
+
+fn Pantalla.abrir_carpeta(mut s: Pantalla, caso: u64, copia: u64) needs { std.sys.Env, std.sys.Process } {
+    let c = s.casos[caso]
+    if copia >= c.copias.len() { return }
+    let ruta: str = c.copias[copia].ruta.clone()
+    abrir_con_el_sistema(if c.clase == .Carpetas { ruta } else { std.path.parent(ruta) ?? ruta })
+    s.aviso = "Opening the folder..."
+}
+
+fn Pantalla.tecla_en_grupo(mut s: Pantalla, ev: terminal.Event, tecla: u32) -> tui.Action needs { std.sys.Env, std.sys.Process } {
+    let l: Vec<Foco> = s.focos()
+    if paso_de(ev) is .Some(p) { s.foco = mover_en(s.foco, l.len(), p) }
+    else if tecla == terminal.KEY_ESCAPE || tecla == terminal.KEY_LEFT { s.vista = .Resultados }
+    else if tecla == terminal.KEY_ENTER || (tecla == ' ' && s.foco < l.len() && l[s.foco] is .Copia { .. }) { s.elegir_en_grupo() }
+    else if tecla == 'p' { s.preguntar_limpiar(s.sacar(s.tildadas)) }
+    else if tecla == 'o' { s.abrir_carpeta(s.caso, s.copia_a_abrir()) }
+    else if tecla == 'v' {
+        for k in 0..l.len() { if l[k] == .Informe { s.foco = k } }
+        s.elegir_en_grupo()
+    }
+    else if tecla == 'q' { return .Quit }
+    else { return .None }
+    .Redraw
+}
+
+// ---------- lo que llega del trabajador ----------
+
+pub fn Pantalla.al_llegar(mut s: Pantalla, move n: Novedad) -> tui.Action needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match n {
+        .Avance { numero, que, hecho, total } => {
+            if numero != s.numero { return .None }
+            s.que = que
+            s.hecho = hecho
+            s.total = total
+        },
+        .Revisado { numero, mirados, ilegibles, casos } => {
+            if numero != s.numero { return .None }
+            s.mirados = mirados
+            s.ilegibles = ilegibles
+            s.casos = casos
+            s.solapa = .Todo
+            s.filtro = ""
+            s.fila = 0
+            s.marcadas = Set.new()
+            s.saque = false
+            s.vista = .Resultados
+        },
+        .Detallado { numero, texto } => {
+            if numero != s.numero { return .None }
+            s.texto = texto
+            s.vista = .Detalle
+        },
+        // Lo que se movió ya se movió, aunque se haya cortado el resto.
+        .Limpiado { numero, sacadas, liberado, avisos } => {
+            s.quitar(sacadas)
+            if sacadas.len() > 0 { s.saque = true }
+            s.vista = .Resultados
+            if sacadas.len() > 0 { s.aviso = "${cuantos(sacadas.len(), "copy went", "copies went")} to the trash: ${tamano(liberado)}. ${if papelera_se_deshace() { "You can undo it from the start screen." } else { "You can restore it from there." }}" }
+            if avisos.len() > 0 { s.cartel = .Some(Cartel { titulo: "These stayed where they were", lineas: pocas(avisos), si: .None, boton: "Got it", en_si: true }) }
+            s.numero = std.num.max(s.numero, numero)
+        },
+        .Propuesto { numero, propuesta } => {
+            if numero != s.numero { return .None }
+            s.propuesta = .Some(propuesta)
+            s.en_ordenar = true
+            s.corrido = 0
+            s.vista = .Orden
+        },
+        .Terminado { numero, texto, avisos } => {
+            if numero != s.numero { return .None }
+            s.vista = s.volver
+            s.aviso = texto
+            if avisos.len() > 0 { s.cartel = .Some(Cartel { titulo: "But something happened", lineas: pocas(avisos), si: .None, boton: "Got it", en_si: true }) }
+            if s.vista == .Inicio { s.abrir_menu(.Principal) }
+        },
+        .Fallo { numero, texto } => {
+            if numero != s.numero { return .None }
+            s.vista = s.volver
+            s.cartel = .Some(Cartel { titulo: "It did not work", lineas: [texto], si: .None, boton: "Got it", en_si: true })
+        },
+        // Un clic hace lo mismo que ir con las flechas y dar Enter.
+        .Clic { cual } => {
+            if s.cartel is .Some(_) { return .None }
+            s.aviso = ""
+            match s.vista {
+                .Inicio => {
+                    s.elegida = cual
+                    return s.elegir()
+                },
+                .Resultados => {
+                    s.fila = cual
+                    s.elegir_resultado()
+                },
+                .Grupo => {
+                    s.foco = cual
+                    s.elegir_en_grupo()
+                },
+                _ => { return .None },
+            }
+        },
+        .Solapa { cual } => {
+            if s.cartel is .Some(_) || s.vista != .Resultados { return .None }
+            s.solapa = cual
+            s.fila = 0
+        },
+        .Boton { si } => { if s.cartel is .Some(_) { s.contestar(si) } else if s.vista == .Orden { s.contestar_orden(si) } else { return .None } },
+    }
+    .Redraw
+}
+
+fn pocas(l: Vec<str>) -> Vec<str> {
+    let r: Vec<str> = [limpio(l[i]) for i in 0..std.num.min(l.len(), 8)]
+    if l.len() > 8 { r.push("and ${miles(l.len() - 8)} more") }
+    r
+}
+
+/// Saca de los resultados lo que ya se fue a la papelera. Un grupo con una sola copia deja de serlo.
+fn Pantalla.quitar(mut s: Pantalla, sacadas: Vec<str>) {
+    let antes: u64 = s.botones()
+    let fuera: Set<str> = Set.new()
+    for r in sacadas {
+        fuera.insert(r.clone())
+        let _ = s.marcadas.remove(r)
+    }
+    let quedan: Vec<Caso> = []
+    for c in s.casos {
+        let copias: Vec<Ficha_de_copia> = [x.clone() for x in c.copias if !fuera.contains_str(x.ruta)]
+        if copias.len() < 2 { continue }
+        let nuevo: Caso = c.clone()
+        nuevo.copias = copias
+        quedan.push(nuevo)
+    }
+    s.casos = quedan
+    let hay: bool = false
+    for c in s.solapas() { if c == s.solapa { hay = true } }
+    if !hay { s.solapa = .Todo }
+    // El cursor queda en el mismo lugar de la lista, aunque el botón ya no esté.
+    s.fila = mover_en(s.fila, s.botones() + s.visibles().len(), s.botones().to_i64() - antes.to_i64())
+}

@@ -1,0 +1,135 @@
+namespace linaje
+
+/// Una carpeta conocida de la persona: Descargas, Documentos, Imágenes...
+pub struct Conocida {
+    /// Cómo se pide en la terminal, sin acentos.
+    pub clave: str,
+    pub nombre: str,
+    pub ruta: str,
+}
+
+/// En minúsculas y sin acentos, para comparar palabras escritas de cualquier manera.
+pub fn sin_acentos(s: str) -> str {
+    let r: str = std.text.lower(s)
+    for (de, a) in [("á", "a"), ("é", "e"), ("í", "i"), ("ó", "o"), ("ú", "u"), ("ü", "u"), ("ñ", "n")] { r = r.replace(de, a) }
+    // Las Mac a veces guardan el acento como un signo aparte, atrás de la letra.
+    for signo in ["\u{300}", "\u{301}", "\u{303}", "\u{308}"] { r = r.replace(signo, "") }
+    r
+}
+
+/// En Windows las rutas vienen con `\`. Adentro del programa siempre van con `/`, que Windows también entiende.
+pub fn a_barras(ruta: str) -> str { if std.os.target() is .Windows { ruta.replace("\\", "/") } else { ruta.clone() } }
+
+/// La carpeta personal, o "" si no se sabe.
+pub fn casa() -> str needs { std.sys.Env } {
+    let v: str = std.sys.Env.var(if std.os.target() is .Windows { "USERPROFILE" } else { "HOME" }) ?? ""
+    let r: str = a_barras(v)
+    if r.len() > 1 && r.ends_with("/") { r[0..r.len() - 1].clone() } else { r }
+}
+
+/// Una carpeta del sistema según la variable que la nombra. Vacía o a medias no vale: hay que usar la de siempre.
+pub fn carpeta_de_variable(nombre: str, si_no: str) -> str needs { std.sys.Env } {
+    let v: str = a_barras(std.sys.Env.var(nombre) ?? "")
+    let completa: bool = v.starts_with("/") || (std.os.target() is .Windows && v.len() > 2 && v[1..3] == ":/")
+    while v.len() > 1 && v.ends_with("/") { v = v[0..v.len() - 1].clone() }
+    if completa && v != "/" { v } else { si_no.clone() }
+}
+
+/// `/home/ana/Descargas` se muestra `~/Descargas`. Es para mostrar: lo que podría desarmar la terminal no pasa.
+pub fn corta(ruta: str, casa: str) -> str {
+    if ruta == casa && casa != "" { return "~" }
+    limpio(if casa != "" && ruta.starts_with("$casa/") { "~${ruta[casa.len()..ruta.len()]}" } else { ruta.clone() })
+}
+
+/// La carpeta donde está algo. `parent` corta en la barra, y en Windows arriba de `C:/algo` está `C:/`, no `C:`.
+pub fn madre_de(ruta: str) -> str {
+    let p: str = std.path.parent(ruta) ?? ""
+    if p.len() == 2 && p.ends_with(":") { if ruta.len() > 3 { "$p/" } else { "" } } else { p }
+}
+
+/// Los nombres que usa cada sistema para las mismas carpetas, y cómo las llama Linux en su configuración.
+const CONOCIDAS: [(str, str, str, str); 7] = [
+    ("descargas", "XDG_DOWNLOAD_DIR", "Descargas", "Downloads"),
+    ("documentos", "XDG_DOCUMENTS_DIR", "Documentos", "Documents"),
+    ("escritorio", "XDG_DESKTOP_DIR", "Escritorio", "Desktop"),
+    ("imagenes", "XDG_PICTURES_DIR", "Imágenes", "Pictures"),
+    ("videos", "XDG_VIDEOS_DIR", "Vídeos", "Videos"),
+    ("musica", "XDG_MUSIC_DIR", "Música", "Music"),
+    ("proyectos", "XDG_PROJECTS_DIR", "Proyectos", "Projects"),
+]
+
+/// ¿Es una de las carpetas de siempre (Descargas, Documentos...) de alguien? Tenga lo que tenga suelto, no es un proyecto ni un programa.
+pub fn es_conocida(p: str) -> bool {
+    let arriba: str = std.path.parent(p) ?? ""
+    // El OneDrive de un trabajo o un colegio se llama "OneDrive - Colegio".
+    let en_onedrive: bool = es_personal(std.path.parent(arriba) ?? "") && (std.path.file_name(arriba) ?? "").starts_with("OneDrive")
+    if !es_personal(arriba) && !en_onedrive { return false }
+    let n: str = sin_acentos(std.path.file_name(p) ?? "")
+    for (_, _, es, en) in CONOCIDAS { if sin_acentos(es) == n || sin_acentos(en) == n { return true } }
+    false
+}
+
+/// Lo que dice `user-dirs.dirs`: `XDG_DOWNLOAD_DIR="$HOME/Descargas"`.
+pub fn leer_xdg(texto: str, casa: str) -> Map<str, str> {
+    let r: Map<str, str> = Map.new()
+    for l in texto.lines() {
+        let t: str = l.trim()
+        if t.starts_with("#") { continue }
+        let igual: u64 = t.find("=") ?? 0
+        if igual == 0 { continue }
+        let crudo: str = t[igual + 1..t.len()].clone()
+        let valor: str = crudo.replace("\"", "").replace("$$HOME", casa)
+        while valor.len() > 1 && valor.ends_with("/") { valor = valor[0..valor.len() - 1].clone() }
+        // Sin configurar, apuntan a la propia carpeta personal.
+        if valor.starts_with("/") && valor != casa { r.insert(t[0..igual].clone(), valor) }
+    }
+    r
+}
+
+/// Las carpetas conocidas que existen en esta computadora.
+pub fn lugares() -> Vec<Conocida> needs { std.sys.Env, std.sys.Fs } {
+    let c: str = casa()
+    if c == "" { return [] }
+    let config: str = carpeta_de_variable("XDG_CONFIG_HOME", "$c/.config")
+    let xdg: Map<str, str> = leer_xdg(std.sys.Fs.read_text("$config/user-dirs.dirs") catch { _ => "" }, c)
+    let bases: Vec<str> = [c.clone()]
+    // En muchas Windows, Documentos y Escritorio viven adentro de OneDrive.
+    let nube: str = carpeta_de_variable("OneDrive", "")
+    if nube != "" { bases.push(nube) }
+    let r: Vec<Conocida> = []
+    for (clave, variable, es, en) in CONOCIDAS {
+        let posibles: Vec<str> = []
+        if xdg.get_cloned(variable) is .Some(x) { posibles.push(x) }
+        for b in bases {
+            posibles.push("$b/$es")
+            posibles.push("$b/$en")
+        }
+        let primera: bool = true
+        for p in posibles {
+            let ya: bool = false
+            for l in r { if l.ruta == p { ya = true } }
+            if ya { continue }
+            let s = std.sys.Fs.lstat(p) catch { std.sys.IoError { .. } => { continue } }
+            if s.kind != .Dir { continue }
+            let nombre: str = std.path.file_name(p) ?? p.clone()
+            r.push(Conocida { clave: if primera { clave.clone() } else { sin_acentos(nombre) }, nombre, ruta: p.clone() })
+            primera = false
+        }
+    }
+    r
+}
+
+/// Entiende "descargas" o "Música" como la carpeta de la persona. `.None` si no es ninguna conocida.
+pub fn lugar_de_palabra(s: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let p: str = sin_acentos(s)
+    if p == "casa" || p == "personal" || p == "home" || p == "~" {
+        let c: str = casa()
+        return if c == "" { .None } else { .Some(c) }
+    }
+    let l: Vec<Conocida> = lugares()
+    for x in l { if x.clave == p { return .Some(x.ruta.clone()) } }
+    // "downloads" también es Descargas, se llame como se llame acá.
+    for (clave, _, _, en) in CONOCIDAS { if sin_acentos(en) == p { for x in l { if x.clave == clave { return .Some(x.ruta.clone()) } } } }
+    for x in l { if sin_acentos(x.nombre) == p { return .Some(x.ruta.clone()) } }
+    .None
+}

@@ -1,0 +1,34 @@
+namespace linaje
+
+/// Un trabajo largo cuenta en qué anda y pregunta si tiene que cortar.
+/// La terminal lo escribe en un renglón, la pantalla lo dibuja, y si nadie mira no se escribe nada.
+pub service linaje.Avance {
+    /// `total` es 0 mientras no se sabe cuánto falta.
+    fn decir(que: str, hecho: u64, total: u64);
+    fn cortado() -> bool;
+}
+
+pub layer linaje.Avance.Mudo: linaje.Avance {
+    fn decir(_que: str, _hecho: u64, _total: u64) { () }
+    fn cortado() -> bool { false }
+}
+
+/// Siempre en el mismo renglón de la terminal.
+pub layer linaje.Avance.Renglon: linaje.Avance needs { std.sys.Stdio } {
+    fn decir(que: str, hecho: u64, total: u64) { avisar(contar_avance(que, hecho, total)) }
+    fn cortado() -> bool { false }
+}
+
+pub fn contar_avance(que: str, hecho: u64, total: u64) -> str {
+    if total > 0 { "$que: ${miles(hecho)} de ${miles(total)}" } else if hecho > 0 { "$que: ${cuantos(hecho, "archivo", "archivos")}" } else { "$que..." }
+}
+
+/// Cuenta en qué anda, siempre en el mismo renglón. Con "" lo borra. Si nadie está mirando, no escribe nada.
+pub fn avisar(s: str) needs { std.sys.Stdio } {
+    if !std.sys.Stdio.is_tty(2) { return }
+    // Si no entra en un renglón, el siguiente aviso no lo puede tapar.
+    let corto: str = ""
+    for c in s.chars() { if corto.len() < 74 { corto.push_char(c) } }
+    if corto.len() < s.len() { corto.push("...") }
+    std.sys.Stdio.write_err_bytes(std.bytes.of_str("\r\u{1b}[K${limpio(corto)}").view_of()) catch { std.sys.IoError { .. } => () }
+}

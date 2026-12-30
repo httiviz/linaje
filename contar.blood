@@ -1,0 +1,481 @@
+namespace linaje
+
+const MESES: [str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+
+/// 1234567 -> "1.234.567".
+pub fn miles(n: u64) -> str {
+    let s: str = std.text.show(n)
+    let out: str = ""
+    for i in 0..s.len() {
+        if i > 0 && (s.len() - i) % 3 == 0 { out.push(".") }
+        out.push(s[i..i + 1])
+    }
+    out
+}
+
+pub fn cuantos(n: u64, uno: str, varios: str) -> str { if n == 1 { "1 $uno" } else { "${miles(n)} $varios" } }
+
+pub fn tamano(n: u64) -> str {
+    if n < 1000 { return "$n bytes" }
+    if n < 1000000 { return "${n / 1000} KB" }
+    if n < 1000000000 { return "${n / 1000000} MB" }
+    "${n / 1000000000},${n % 1000000000 / 100000000} GB"
+}
+
+/// "7 dic 2026", en la hora de esta computadora.
+pub fn dia(s: i64) -> str needs { std.sys.Clock } {
+    let t = std.time.Timestamp { ns: s * 1000000000 }
+    let d = std.time.local(t) catch { std.sys.IoError { .. } => std.time.at_offset(t, 0) }
+    "${d.date.day.to_u64()} ${MESES[(d.date.month - 1).to_u64()]} ${d.date.year}"
+}
+
+/// "informe" e "Hilo" piden "e"; "hielo" no.
+fn suena_i(s: str) -> bool {
+    let t: str = std.text.lower(s)
+    t.starts_with("i") || t.starts_with("í") || (t.starts_with("hi") && !t.starts_with("hie") && !t.starts_with("hia"))
+}
+
+/// "a", "a y b", "a, b y c".
+pub fn enumerar(l: Vec<str>) -> str {
+    let s: str = ""
+    for i in 0..l.len() {
+        if i > 0 { s.push(if i + 1 < l.len() { ", " } else if suena_i(l[i]) { " e " } else { " y " }) }
+        s.push(l[i])
+    }
+    s
+}
+
+/// Un nombre de archivo puede traer saltos de línea, códigos que mueven el cursor de la terminal o signos que dan vuelta
+/// lo que sigue, para que un programa parezca una foto. En su lugar va un `?`.
+pub fn limpio(s: str) -> str {
+    let r = std.bytes.Bytes.with_capacity(s.len())
+    let i: u64 = 0
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        let b1: u8 = if i + 1 < s.len() { s.byte(i + 1) } else { 0 }
+        let b2: u8 = if i + 2 < s.len() { s.byte(i + 2) } else { 0 }
+        let largo: u64 = if b < 32 || b == 127 { 1 }
+            // U+0080 a U+009F: los mismos códigos, escritos de otra forma.
+            else if b == 194 && b1 >= 128 && b1 < 160 { 2 }
+            // U+2028 a U+202E y U+2066 a U+2069: cortes de renglón y cambios de sentido.
+            else if b == 226 && ((b1 == 128 && b2 >= 168 && b2 <= 174) || (b1 == 129 && b2 >= 166 && b2 <= 169)) { 3 }
+            else { 0 }
+        r.push_byte(if largo > 0 { 63 } else { b })
+        i = i + std.num.max(largo, 1)
+    }
+    str.from_utf8_lossy(r.view_of())
+}
+
+fn antiguo(f: Familia, x: u64, i: u64) -> bool {
+    if f.huellas.get_view(f.copias[x].archivos[i].id) is .Some(.Texto { texto }) { texto.antiguo } else { false }
+}
+
+/// Qué le pasa a un archivo, en una frase.
+pub fn contar_riesgo(f: Familia, x: u64, r: Riesgo) -> str {
+    let .Some(o) = r.otra else { return "solo está acá" }
+    let donde: str = f.copias[o.0].nombre.clone()
+    // "más nueva que la de respaldo" entre carpetas, "más nuevo que informe.docx" entre archivos.
+    let que_la: str = if f.sueltos { "más nuevo que $donde" } else { "más nueva que la de $donde" }
+    let vieja_de: str = if f.sueltos { "versión vieja de $donde" } else { "versión vieja de la de $donde" }
+    let distinta: str = if f.sueltos { "distinto de $donde" } else { "distinta de la de $donde" }
+    let alla: str = f.copias[o.0].archivos[o.1].ruta.clone()
+    let s: str = match r.destino {
+        .MismoTexto => if antiguo(f, x, r.archivo) != antiguo(f, o.0, o.1) { "igual que en $donde; solo cambia la forma de guardar los acentos" }
+            else { "igual que en $donde; solo cambian espacios o saltos de línea" },
+        .MismoDocumento => {
+            let yo: bool = if f.huellas.get_view(f.copias[x].archivos[r.archivo].id) is .Some(h) { es_exportado(h) } else { false }
+            let otro: bool = if f.huellas.get_view(f.copias[o.0].archivos[o.1].id) is .Some(h) { es_exportado(h) } else { false }
+            if yo && !otro { "dice lo mismo que $donde, que además se puede editar" }
+            else if otro && !yo { "$donde dice lo mismo, pero es un PDF: este es el que se puede editar" }
+            else {
+                let cambia: str = if f.huellas.get_view(f.copias[x].archivos[r.archivo].id) is .Some(h) && f.huellas.get_view(f.copias[o.0].archivos[o.1].id) is .Some(k) { que_cambia(h, k) } else { "" }
+                if r.nueva == .Some(true) { "más nuevo que $donde, aunque dicen lo mismo; $cambia" } else { "dice lo mismo que $donde; $cambia" }
+            }
+        },
+        .MismaFoto => "la misma foto está en $donde, en igual o mejor tamaño",
+        .Unico => "solo está acá",
+        .Incluido => match r.nueva {
+            .Some(true) => "$que_la: le sacaron partes",
+            .Some(false) => "$vieja_de; todo lo que dice sigue allá",
+            .None => "todo lo que dice está en $donde",
+        },
+        .OtraVersion => {
+            let n: u64 = r.propios ?? 0
+            let extra: str = if n == 0 { "" } else {
+                "; ${if n == 1 { "1 renglón no está" } else { "${miles(n)} renglones no están" }} allá"
+            }
+            match r.nueva {
+                .Some(true) => "$que_la$extra",
+                .Some(false) => if r.aparte == .Si { "la de $donde es más nueva, pero esta también cambió por su lado$extra" }
+                    else if r.por_fecha { "por la fecha parece más ${if f.sueltos { "viejo que $donde" } else { "vieja que la de $donde" }}$extra" }
+                    else { "$vieja_de$extra" },
+                .None => if f.huellas.get_view(f.copias[x].archivos[r.archivo].id) is .Some(.Foto { .. }) {
+                    "la misma foto que en $donde, pero esta es más grande o conserva los datos de la cámara"
+                } else { "$distinta, y no sé cuál es más ${if f.sueltos { "nuevo" } else { "nueva" }}$extra" },
+            }
+        },
+    }
+    if !f.sueltos && alla != f.copias[x].archivos[r.archivo].ruta && r.destino != .MismaFoto { s.push(". Allá se llama ${limpio(alla)}") }
+    s
+}
+
+/// El semáforo: el mismo en la terminal, en el informe web y para decidir qué se puede mandar a la papelera.
+@derive(Copy, Eq, Show)
+pub enum Luz {
+    /// Se puede borrar quedándose con las que dice el veredicto.
+    Verde,
+    /// Parece que sobra, pero hay que mirarla antes.
+    Amarilla,
+    /// Se pierde algo.
+    Roja,
+}
+
+pub fn luz_de(f: Familia, x: u64, v: Veredicto) -> Luz {
+    if v.nivel == .Unica || f.copias[x].parte_de is .Some(_) { return .Roja }
+    // Lo único que dice que es vieja es la fecha: no alcanza para borrar sin mirar.
+    if v.nivel == .Viejas { for r in v.riesgos { if r.por_fecha && r.destino == .OtraVersion { return .Amarilla } } }
+    .Verde
+}
+
+/// El veredicto en una frase. Nunca dice "podés borrarla" sin decir con cuál hay que quedarse.
+pub fn titulo_de(f: Familia, x: u64, v: Veredicto, plan: Plan, bastan: Vec<u64>) -> str {
+    let la: str = if f.sueltos { "lo" } else { "la" }
+    if v.nivel != .Unica && f.copias[x].parte_de is .Some(p) {
+        return "No $la borres: es parte de ${std.path.file_name(p) ?? p}, que puede necesitar$la"
+    }
+    let con: str = enumerar([f.copias[b].nombre.clone() for b in bastan])
+    // De varias que alcanzan se recomienda una sola: si no, todas dirían "podés borrarla".
+    if con != "" && luz_de(f, x, v) == .Verde && plan.ultimo.contains(x) && plan.ultimo.len() < f.copias.len() {
+        return "Quedate con ${if f.sueltos { "este" } else { "esta" }}, o con $con${if v.nivel == .Viejas { " si no querés versiones viejas" } else { "" }}"
+    }
+    match v.nivel {
+        .Libre => if con == "" { "No tiene nada adentro" } else { "Podés borrar$la si te quedás con $con" },
+        .Viejas => {
+            let revisar: u64 = 0
+            let archivos: u64 = 0
+            let solo_copia: bool = true
+            for r in v.riesgos {
+                if r.por_fecha && r.destino == .OtraVersion {
+                    revisar = revisar + (r.propios ?? 0)
+                    archivos = archivos + 1
+                }
+                if r.destino != .MismoDocumento && r.destino != .MismaFoto && r.destino != .MismoTexto { solo_copia = false }
+            }
+            if archivos > 0 && !f.sueltos {
+                "Parece una versión vieja, pero ${cuantos(archivos, "archivo puede tener un cambio propio: miralo", "archivos pueden tener cambios propios: miralos")} antes de borrarla"
+            } else if archivos > 0 && revisar == 0 { "Por la fecha parece una versión vieja, pero no puedo leer lo que dice: abrilo antes de borrarlo" }
+            else if revisar > 0 { "Parece una versión vieja: antes de borrar$la, mirá ${if revisar == 1 { "el renglón que falta" } else { "los ${miles(revisar)} renglones que faltan" }} en $con" }
+            else if f.sueltos && solo_copia { "Podés borrar$la si te quedás con $con" }
+            else { "Podés borrar$la si te quedás con $con y no querés versiones viejas" }
+        },
+        .Unica => "No $la borres todavía",
+    }
+}
+
+/// Los motivos del veredicto, del más grave al menos grave.
+pub fn motivos(f: Familia, x: u64, v: Veredicto) -> Vec<str> {
+    let r: Vec<str> = []
+    if f.sueltos {
+        for g in v.riesgos { r.push(contar_riesgo(f, x, g)) }
+        if v.a_ciegas { r.push("no lo pude leer") }
+        return r
+    }
+    let unicos: u64 = 0
+    let nuevos: u64 = 0
+    let dudosos: u64 = 0
+    let viejos: u64 = 0
+    let dobles: u64 = 0
+    let por_fecha: u64 = 0
+    for g in v.riesgos {
+        if g.es_viejo() && g.por_fecha { por_fecha = por_fecha + 1 }
+        else if g.es_viejo() { viejos = viejos + 1 }
+        else if g.aparte == .Si { dobles = dobles + 1 }
+        else if g.destino == .Unico { unicos = unicos + 1 }
+        else if g.nueva == .Some(true) { nuevos = nuevos + 1 }
+        else { dudosos = dudosos + 1 }
+    }
+    let c = f.copias[x]
+    if unicos > 0 { r.push(cuantos(unicos, "archivo existe solo acá", "archivos existen solo acá")) }
+    if nuevos > 0 { r.push(cuantos(nuevos, "archivo tiene acá su versión más nueva", "archivos tienen acá su versión más nueva")) }
+    if dobles > 0 { r.push(cuantos(dobles, "archivo cambió acá y también en otra copia", "archivos cambiaron acá y también en otra copia")) }
+    if v.commits.len() > 0 {
+        r.push(cuantos(v.commits.len(), "commit de git está solo acá", "commits de git están solo acá"))
+    }
+    if c.historia.rota { r.push("No pude leer todo su historial de git") }
+    if c.ilegibles.len() > 0 { r.push("No pude leer ${cuantos(c.ilegibles.len(), "archivo o carpeta", "archivos o carpetas")}") }
+    if dudosos > 0 {
+        r.push(cuantos(dudosos, "archivo es distinto y no sé cuál versión es más nueva", "archivos son distintos y no sé cuál versión es más nueva"))
+    }
+    if por_fecha > 0 { r.push(cuantos(por_fecha, "archivo parece una versión vieja, pero solo lo dice la fecha", "archivos parecen versiones viejas, pero solo lo dice la fecha")) }
+    if viejos > 0 {
+        r.push(cuantos(viejos, "archivo es una versión vieja de otro que siguió cambiando", "archivos son versiones viejas de otros que siguieron cambiando"))
+    }
+    r
+}
+
+/// Las copias que hay que conservar para poder borrar `x`. Si alcanzan las del plan, son esas: así todo dice lo mismo.
+pub fn bastan_sin(f: Familia, v: Vec<Veredicto>, plan: Plan, x: u64) -> Vec<u64> {
+    let n: u64 = f.copias.len()
+    if v[x].nivel == .Unica { return [] }
+    let grupos: Set<u64> = Set.new()
+    for i in 0..f.copias[x].archivos.len() {
+        let a = f.copias[x].archivos[i]
+        if a.generado || a.peso == 0 { continue }
+        let m: u64 = 0
+        if f.donde.get_view(a.id) is .Some(l) { for d in l { if !f.copias[d.0].archivos[d.1].generado { m = m | bit(d.0) } } }
+        for y in 0..n { if f.copias[y].historia.contenidos.contains(a.id) { m = m | bit(y) } }
+        m = m & (bit(n) - 1 - bit(x))
+        // Una versión vieja sin gemelo no pide conservar nada: ya se avisó que se pierde.
+        if m != 0 { grupos.insert(m) }
+    }
+    for o in f.copias[x].historia.commits.keys_view() {
+        let m: u64 = 0
+        for y in 0..n { if y != x && f.copias[y].historia.commits.contains(o) { m = m | bit(y) } }
+        if m != 0 { grupos.insert(m) }
+    }
+    for r in v[x].riesgos { if r.otra is .Some(o) { grupos.insert(bit(o.0)) } }
+    if grupos.len() == 0 { return [] }
+    let del_plan: u64 = 0
+    for q in plan.ultimo { if q != x { del_plan = del_plan | bit(q) } }
+    let con_el_plan: Set<u64> = Set.new()
+    for g in grupos.items_view() { if g & del_plan != 0 { con_el_plan.insert(g & del_plan) } else { return alcanza(grupos, n, f.preferencias()) } }
+    alcanza(con_el_plan, n, f.preferencias())
+}
+
+/// Cuánto ocupan las copias que no están en `quedan`.
+pub fn liberado(f: Familia, quedan: Vec<u64>) -> u64 {
+    let n: u64 = 0
+    for i in 0..f.copias.len() { if !quedan.contains(i) { n = n + f.copias[i].peso() } }
+    n
+}
+
+/// Lo que no se miró, como node_modules o el historial de git, también ocupa y no está en la cuenta.
+fn lo_que_libera(f: Familia, quedan: Vec<u64>) -> str {
+    let hay_mas: bool = false
+    for i in 0..f.copias.len() { if !quedan.contains(i) && (f.copias[i].salteadas.len() > 0 || f.copias[i].gits.len() > 0) { hay_mas = true } }
+    "${if hay_mas { "al menos " } else { "" }}${tamano(liberado(f, quedan))}"
+}
+
+/// Qué conviene hacer, en una frase corta, y después la condición.
+pub fn contar_plan(f: Familia, v: Vec<Veredicto>, plan: Plan) -> Vec<str> {
+    let n: u64 = f.copias.len()
+    let nombres_todo: Vec<str> = [f.copias[i].nombre.clone() for i in plan.todo]
+    let nombres_ultimo: Vec<str> = [f.copias[i].nombre.clone() for i in plan.ultimo]
+    if plan.ultimo.len() < n {
+        let flojo: bool = false
+        let solo_copias: bool = true
+        for x in v { for g in x.riesgos {
+            if !g.es_viejo() { continue }
+            if g.por_fecha && g.destino == .OtraVersion { flojo = true }
+            if g.destino == .OtraVersion || g.destino == .Incluido { solo_copias = false }
+        } }
+        let todo: str = enumerar(nombres_todo)
+        let ultimo: str = enumerar(nombres_ultimo)
+        let libera_todo: str = lo_que_libera(f, plan.todo)
+        let libera_ultimo: str = lo_que_libera(f, plan.ultimo)
+        if plan.todo.len() == plan.ultimo.len() { return ["Quedate con $todo.", "No perdés nada, y borrar el resto libera $libera_todo."] }
+        if flojo && plan.todo.len() < n {
+            return ["Quedate con $todo.", "No perdés nada, y borrar el resto libera $libera_todo. Por las fechas alcanzaría con $ultimo, pero mirá antes qué le falta."]
+        }
+        if flojo {
+            let parece: str = if nombres_ultimo.len() > 1 { "parecen lo último" } else if f.sueltos { "parece el último" } else { "parece la última" }
+            return ["$ultimo $parece.", "Lo dicen solo las fechas. Antes de borrar el resto, mirá qué le falta."]
+        }
+        let porque: str = if solo_copias { "Lo demás es lo mismo, en menor calidad o en otro formato." }
+            else if plan.todo.len() < n { "Ahí está lo último de todo; lo demás son versiones viejas." }
+            else { "Ahí está lo último de todo. Lo demás guarda versiones viejas que no están en ningún otro lado." }
+        let guardar: str = if plan.todo.len() < n { " Para no perder ni eso, quedate con $todo y se liberan $libera_todo." } else { "" }
+        return ["Quedate con $ultimo.", "$porque Borrarlo libera $libera_ultimo.$guardar"]
+    }
+    let titulo: str = if f.sueltos { "No borres ninguno." } else { "No borres ninguna." }
+    for c in f.copias { if c.parte_de is .Some(_) { return [titulo, "Hay partes de un proyecto."] } }
+    [titulo, match (f.sueltos, n == 2) {
+        (true, true) => "Los dos tienen algo que el otro no.",
+        (true, false) => "Todos tienen algo que los demás no.",
+        (false, true) => "Las dos tienen algo que la otra no.",
+        (false, false) => "Todas tienen algo que las demás no.",
+    }]
+}
+
+fn contar_rama(r: Rama, f: Familia) -> str needs { std.sys.Clock } {
+    if r.copias.len() == 0 {
+        if f.sueltos { return "(una versión anterior que no está acá)" }
+        return if r.fecha is .Some(t) { "(un estado del ${dia(t)} del que no quedó copia)" } else { "(un estado anterior del que no quedó copia)" }
+    }
+    let s: str = enumerar([f.copias[c].nombre.clone() for c in r.copias])
+    if r.copias.len() > 1 { s.push(", idénticas") }
+    let copiada: bool = f.copias[r.copias[0]].congelada()
+    s.push(match r.fecha {
+        .Some(t) => if copiada { "  (copiada el ${dia(t)})" } else { "  (último cambio: ${dia(t)})" },
+        .None => "  (sin fechas)",
+    })
+    if !r.seguro { s.push("  probable") }
+    s
+}
+
+fn dibujar_rama(a: Arbol, f: Familia, i: u64, antes: str, mut s: str) needs { std.sys.Clock } {
+    let hijas: Vec<u64> = [k for k in 0..a.ramas.len() if a.ramas[k].padre == .Some(i)]
+    for h in 0..hijas.len() {
+        let ultima: bool = h + 1 == hijas.len()
+        s.push("$antes${if ultima { "└─ " } else { "├─ " }}${contar_rama(a.ramas[hijas[h]], f)}\n")
+        dibujar_rama(a, f, hijas[h], "$antes${if ultima { "   " } else { "│  " }}", mut s)
+    }
+}
+
+/// Un archivo, o una carpeta con muchos a los que les pasa lo mismo.
+pub struct Linea { pub ruta: str, pub nota: str, pub cuantos: u64 }
+
+fn carpeta(ruta: str) -> str { std.path.parent(ruta) ?? "" }
+
+/// Junta en una sola línea las carpetas con más de cinco archivos en la misma situación.
+/// Vienen ordenadas por ruta, así que los de una misma carpeta están cerca.
+fn agrupar(l: Vec<Linea>) -> Vec<Linea> {
+    let actual: Vec<Linea> = l.clone()
+    // De la carpeta más honda hacia arriba, hasta que no haya nada que juntar.
+    while true {
+        let cuenta: Map<str, u64> = Map.new()
+        for x in actual {
+            let k: str = "${carpeta(x.ruta)}\n${clase_de_nota(x.nota)}"
+            let _ = cuenta.update_or_insert(k, { => 1 }, { mut n => { n = n + 1 } })
+        }
+        let honda: str = ""
+        let barras: u64 = 0
+        for i in 0..cuenta.len() {
+            let k = cuenta.keys_view()[i]
+            if cuenta.values_view()[i] > 5 && !k.starts_with("\n") && k.count("/") + 1 > barras {
+                barras = k.count("/") + 1
+                honda = k.clone()
+            }
+        }
+        if honda == "" { return actual }
+        let sigue: Vec<Linea> = []
+        let puesta: Option<u64> = .None
+        for x in actual {
+            if "${carpeta(x.ruta)}\n${clase_de_nota(x.nota)}" != honda {
+                sigue.push(x.clone())
+                continue
+            }
+            if puesta is .Some(p) {
+                sigue[p].cuantos = sigue[p].cuantos + x.cuantos
+                continue
+            }
+            puesta = .Some(sigue.len())
+            sigue.push(Linea { ruta: carpeta(x.ruta), nota: clase_de_nota(x.nota), cuantos: x.cuantos })
+        }
+        if puesta is .Some(p) { sigue[p].nota = clase_de_nota(sigue[p].nota) }
+        actual = sigue
+    }
+    actual
+}
+
+/// Lo que tienen en común dos notas: se les saca el detalle de cada archivo.
+fn clase_de_nota(n: str) -> str {
+    let hasta: u64 = std.num.min(n.find(";") ?? n.len(), n.find(". Allá") ?? n.len())
+    n[0..hasta].clone()
+}
+
+/// Pinta con los colores de la terminal, si es que los tiene.
+@derive(Copy)
+pub struct Pintor { pub si: bool }
+
+fn Pintor.con(p: Pintor, codigo: str, s: str) -> str { if p.si { "\u{1b}[${codigo}m$s\u{1b}[0m" } else { s.clone() } }
+pub fn Pintor.fuerte(p: Pintor, s: str) -> str { p.con("1", s) }
+pub fn Pintor.gris(p: Pintor, s: str) -> str { p.con("2", s) }
+
+fn Pintor.veredicto(p: Pintor, luz: Luz, titulo: str) -> str {
+    p.con(match luz { .Verde => "1", .Amarilla => "33", .Roja => "30;43" }, titulo)
+}
+
+const ANCHO_BARRA: u64 = 44
+
+/// El carril de una copia, acostado: en gris lo repetido, en ocre lo viejo y en amarillo lo que existe solo ahí.
+fn Pintor.barra(p: Pintor, v: Veredicto) -> str {
+    if !p.si { return "" }
+    let viejos: u64 = 0
+    for r in v.riesgos { if r.es_viejo() { viejos = viejos + 1 } }
+    let solos: u64 = v.riesgos.len() - viejos
+    let total: u64 = v.repetidos + v.en_git + v.riesgos.len()
+    if total == 0 { return "" }
+    let s: str = "  "
+    let partes: Vec<str> = []
+    for (n, codigo, que) in [
+        (v.repetidos, "2", if v.repetidos == 1 { "igual" } else { "iguales" }), (v.en_git, "2", "en git"),
+        (viejos, "33", if viejos == 1 { "viejo" } else { "viejos" }), (solos, "1;33", "con algo propio"),
+    ] {
+        if n == 0 { continue }
+        // Aunque sea uno solo entre miles, se tiene que ver.
+        for _ in 0..std.num.max(1, n * ANCHO_BARRA / total) { s.push(p.con(codigo, "█")) }
+        partes.push(p.con(codigo, "${miles(n)} $que"))
+    }
+    "$s\n  ${std.text.join(partes, "  ")}\n"
+}
+
+/// El informe para la terminal. `todos` muestra la lista completa de archivos.
+pub fn informe(f: Familia, v: Vec<Veredicto>, todos: bool, p: Pintor) -> str needs { std.sys.Clock } {
+    let s: str = ""
+    let a: Arbol = f.arbol()
+    let plan: Plan = planear(f, v)
+    s.push("${p.fuerte("De la más vieja a la más nueva")}\n\n")
+    for i in 0..a.ramas.len() {
+        if a.ramas[i].padre is .Some(_) { continue }
+        s.push("  ${contar_rama(a.ramas[i], f)}\n")
+        dibujar_rama(a, f, i, "  ", mut s)
+    }
+    for d in a.dudas {
+        s.push("\n  No sé cuál vino primero: ${contar_rama(a.ramas[d.0], f)} o ${contar_rama(a.ramas[d.1], f)}.\n")
+    }
+    for q in f.pares {
+        if q.orden == .Ajenas { s.push(if f.sueltos { "\n  ${enumerar([f.copias[q.a].nombre.clone(), f.copias[q.b].nombre.clone()])} no se parecen.\n" }
+            else { "\n  ${enumerar([f.copias[q.a].nombre.clone(), f.copias[q.b].nombre.clone()])} casi no comparten archivos: no parecen copias.\n" }) }
+    }
+    for x in 0..f.copias.len() {
+        let c = f.copias[x]
+        s.push("\n${p.fuerte(c.nombre)}\n  ${p.veredicto(luz_de(f, x, v[x]), titulo_de(f, x, v[x], plan, bastan_sin(f, v, plan, x)))}\n")
+        if !f.sueltos { s.push(p.barra(v[x])) }
+        for m in motivos(f, x, v[x]) { s.push("  - $m\n") }
+        if f.sueltos { continue }
+        let lineas: Vec<Linea> = []
+        for viejas in [false, true] {
+            // Primero lo que se pierde de verdad; las versiones viejas, solo si las pide.
+            if viejas && !todos && v[x].nivel == .Unica { continue }
+            let l: Vec<Linea> = []
+            for r in v[x].riesgos {
+                if r.es_viejo() != viejas { continue }
+                l.push(Linea { ruta: c.archivos[r.archivo].ruta.clone(), nota: contar_riesgo(f, x, r), cuantos: 1 })
+            }
+            let juntas: Vec<Linea> = if todos { l } else { agrupar(l) }
+            // Las carpetas ocultas suelen ser de programas: van al final.
+            for oculta in [false, true] { for q in juntas { if q.ruta.starts_with(".") == oculta { lineas.push(q.clone()) } } }
+        }
+        let faltan: u64 = 0
+        for k in 0..lineas.len() {
+            if !todos && k >= 14 {
+                faltan = faltan + lineas[k].cuantos
+                continue
+            }
+            let que: str = if lineas[k].cuantos == 1 { "" } else { "/ (${miles(lineas[k].cuantos)} archivos)" }
+            s.push("      ${limpio(lineas[k].ruta)}$que: ${p.gris(lineas[k].nota)}\n")
+        }
+        for k in 0..v[x].commits.len() {
+            if k >= 5 && !todos { break }
+            let o = v[x].commits[k]
+            if c.historia.commits.get_view(o) is .Some(t) { s.push("      commit ${o.short_hex(7)}: ${t.resumen}\n") }
+        }
+        for k in 0..c.ilegibles.len() { if todos || k < 5 { s.push("      no pude leer ${limpio(c.ilegibles[k])}\n") } }
+        if faltan > 0 { s.push("      y ${miles(faltan)} más (agregá --todo para verlos)\n") }
+        if v[x].generados > 0 { s.push("    No cuento ${cuantos(v[x].generados, "archivo que se genera solo", "archivos que se generan solos")}.\n") }
+        if c.salteadas.len() > 0 {
+            let l: Vec<str> = c.salteadas.slice(0, std.num.min(c.salteadas.len(), 4))
+            let mas: str = if c.salteadas.len() > 4 { " y ${c.salteadas.len() - 4} más" } else { "" }
+            s.push("    No miré ${if mas == "" { enumerar(l) } else { std.text.join(l, ", ") }}$mas, porque se vuelven a crear solas.\n")
+        }
+    }
+    s.push("\n${p.fuerte("En resumen")}\n")
+    for m in contar_plan(f, v, plan) { s.push("  $m\n") }
+    s
+}
+
+fn con_mayuscula(s: str) -> str {
+    if s == "" || s.byte(0) >= 128 { return s.clone() }
+    "${std.text.upper(s[0..1])}${s[1..s.len()]}"
+}

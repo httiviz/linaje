@@ -1,0 +1,398 @@
+namespace linaje
+
+/// Qué pasa con un archivo si se borra la copia donde está.
+@derive(Copy, Eq, Show)
+pub enum Destino {
+    /// Solo cambian saltos de línea o espacios al final de los renglones.
+    MismoTexto,
+    /// Dos documentos que dicen lo mismo: puede cambiar el formato, las imágenes o las fórmulas.
+    MismoDocumento,
+    /// Hay otra versión que ya dice todo lo que dice esta.
+    Incluido,
+    /// Hay otra versión; esta tiene cosas que la otra no.
+    OtraVersion,
+    /// La misma foto está en otro lado con igual o mejor tamaño.
+    MismaFoto,
+    /// No está en ningún otro lado.
+    Unico,
+}
+
+/// Un archivo que no tiene un gemelo exacto fuera de la copia.
+@derive(Copy)
+pub struct Riesgo {
+    pub archivo: u64,
+    pub destino: Destino,
+    /// Dónde está la versión parecida: copia y archivo.
+    pub otra: Option<(u64, u64)>,
+    /// Renglones que no aparecen en la otra versión, si se pudo mirar adentro.
+    pub propios: Option<u64>,
+    /// `.Some(true)` si esta versión es la nueva, `.Some(false)` si es la vieja.
+    pub nueva: Option<bool>,
+    /// `true` si que sea vieja se apoya solo en la fecha del archivo, que cambia al copiarlo.
+    pub por_fecha: bool = false,
+    /// Quedó atrás, pero alguien la siguió editando por su lado: tiene trabajo que la nueva nunca tuvo.
+    pub aparte: Aparte = .No,
+}
+
+/// `Libre`: no se pierde nada. `Viejas`: se pierden solo versiones anteriores. `Unica`: se pierde algo.
+@derive(Copy, Eq, Show)
+pub enum Nivel { Libre, Viejas, Unica }
+
+pub struct Veredicto {
+    pub nivel: Nivel,
+    pub riesgos: Vec<Riesgo>,
+    /// Archivos con un gemelo exacto en otra copia.
+    pub repetidos: u64,
+    /// Archivos que se pueden sacar del git de otra copia.
+    pub en_git: u64,
+    pub generados: u64,
+    /// Commits que solo están acá.
+    pub commits: Vec<git.Oid>,
+    /// Hay cosas que no se pudieron leer: no se puede prometer nada.
+    pub a_ciegas: bool,
+}
+
+pub fn Riesgo.es_viejo(r: Riesgo) -> bool {
+    match r.destino {
+        .MismoTexto => true,
+        .MismaFoto => true,
+        .Incluido => r.nueva == .Some(false),
+        .MismoDocumento | .OtraVersion => r.nueva == .Some(false) && r.aparte != .Si,
+        .Unico => false,
+    }
+}
+
+/// Un renglón -> los archivos sin gemelo que lo tienen. Sirve para encontrar uno que cambió de nombre y además se editó.
+struct Indice { renglones: Map<u64, Vec<(u64, u64)>> }
+
+fn armar_indice(f: Familia) -> Indice {
+    let r: Map<u64, Vec<(u64, u64)>> = Map.new()
+    for i in 0..f.huellas.len() {
+        let .Some(m) = marcas_de(f.huellas.values_view()[i]) else { continue }
+        let .Some(l) = f.donde.get_view(f.huellas.keys_view()[i]) else { continue }
+        for x in m { for lugar in l { r.push_entry(x, lugar) } }
+    }
+    Indice { renglones: r }
+}
+
+pub fn juzgar(f: Familia) -> Vec<Veredicto> {
+    let indice = armar_indice(f)
+    let r: Vec<Veredicto> = []
+    for x in 0..f.copias.len() { r.push(juzgar_una(f, x, indice)) }
+    r
+}
+
+fn juzgar_una(f: Familia, x: u64, indice: Indice) -> Veredicto {
+    let c = f.copias[x]
+    let v = Veredicto {
+        nivel: .Libre, riesgos: [], repetidos: 0, en_git: 0, generados: 0, commits: [],
+        a_ciegas: c.ilegibles.len() > 0 || c.historia.rota,
+    }
+    for i in 0..c.archivos.len() {
+        let a = c.archivos[i]
+        if a.generado {
+            v.generados = v.generados + 1
+            continue
+        }
+        if a.peso == 0 || en_otra(f, a.id, x) {
+            v.repetidos = v.repetidos + 1
+            continue
+        }
+        let guardado: bool = false
+        for y in 0..f.copias.len() { if y != x && f.copias[y].historia.contenidos.contains(a.id) { guardado = true } }
+        if guardado {
+            v.en_git = v.en_git + 1
+            continue
+        }
+        let r: Riesgo = buscar_parecido(f, x, i, indice)
+        // Si la que la reemplaza también está repetida, se nombra la que conviene guardar.
+        if f.sueltos && r.otra is .Some(o) {
+            let gusto: Vec<i64> = f.preferencias()
+            let mejor: (u64, u64) = o
+            if f.donde.get_view(f.copias[o.0].archivos[o.1].id) is .Some(l) { for d in l { if d.0 != x && gusto[d.0] > gusto[mejor.0] { mejor = d } } }
+            r.otra = .Some(mejor)
+        }
+        v.riesgos.push(r)
+    }
+    for o in c.historia.commits.keys_view() {
+        let esta: bool = false
+        for y in 0..f.copias.len() { if y != x && f.copias[y].historia.commits.contains(o) { esta = true } }
+        if !esta { v.commits.push(o) }
+    }
+    if v.riesgos.len() > 0 { v.nivel = .Viejas }
+    for g in v.riesgos { if !g.es_viejo() { v.nivel = .Unica } }
+    if v.commits.len() > 0 || v.a_ciegas { v.nivel = .Unica }
+    v
+}
+
+/// ¿El mismo contenido está en otra copia, como archivo de verdad y no como resultado de compilar?
+fn en_otra(f: Familia, id: git.Oid, x: u64) -> bool {
+    let .Some(l) = f.donde.get_view(id) else { return false }
+    for d in l { if d.0 != x && !f.copias[d.0].archivos[d.1].generado { return true } }
+    false
+}
+
+fn buscar_parecido(f: Familia, x: u64, i: u64, indice: Indice) -> Riesgo {
+    let c = f.copias[x]
+    let a = c.archivos[i]
+    let r = Riesgo { archivo: i, destino: .Unico, otra: .None, propios: .None, nueva: .None }
+    let .Some(h) = f.huellas.get_view(a.id) else { return con_el_mismo_nombre(f, x, i, move r) }
+    if h is .Foto { foto } {
+        for k in 0..f.huellas.len() {
+            let .Foto { foto: otra } = f.huellas.values_view()[k] else { continue }
+            let .Some(l) = f.donde.get_view(f.huellas.keys_view()[k]) else { continue }
+            for d in l {
+                if d.0 == x || !misma_foto(foto, otra) { continue }
+                let mejor: bool = otra.ancho >= foto.ancho && otra.alto >= foto.alto && (otra.camara || !foto.camara)
+                    && f.copias[d.0].archivos[d.1].peso * 10 >= a.peso * 9
+                r.otra = .Some(d)
+                r.destino = if mejor { .MismaFoto } else { .OtraVersion }
+                r.nueva = if mejor { .Some(false) } else { .None }
+                if mejor { return r }
+            }
+        }
+        if r.otra is .Some(_) { return r }
+        return con_el_mismo_nombre(f, x, i, move r)
+    }
+    let .Some(mias) = marcas_de(h) else { return con_el_mismo_nombre(f, x, i, move r) }
+    if mias.len() == 0 { return con_el_mismo_nombre(f, x, i, move r) }
+    // Cuántos renglones comparte con cada archivo de las otras copias.
+    let votos: Map<(u64, u64), u64> = Map.new()
+    for m in mias {
+        let .Some(l) = indice.renglones.get_view(m) else { continue }
+        // Un renglón que está en todos lados, como `}`, no ayuda a encontrar parientes.
+        if l.len() > 60 { continue }
+        for d in l { if d.0 != x { let _ = votos.update_or_insert(d, { => 1 }, { mut n => { n = n + 1 } }) } }
+    }
+    for y in 0..f.copias.len() {
+        if y == x { continue }
+        if f.en_lugar(y, a.ruta) is .Some(j) { let _ = votos.update_or_insert((y, j), { => 1 }, { mut n => { n = n + 1 } }) }
+    }
+    // Entre las parecidas se prefiere una más nueva que esta: dice si quedó superada. Después, la que menos pierde.
+    let mejor: (u64, u64) = (0, 0)
+    for k in 0..votos.len() {
+        let d: (u64, u64) = votos.keys_view()[k]
+        let otro = f.copias[d.0].archivos[d.1]
+        let mismo_nombre: bool = f.sueltos || otro.ruta == a.ruta
+        if !mismo_nombre && votos.values_view()[k] * 10 < mias.len() * 3 { continue }
+        let .Some(ho) = f.huellas.get_view(otro.id) else { continue }
+        let .Some(faltan) = ausentes(h, ho) else { continue }
+        if (f.sueltos || !mismo_nombre) && faltan * 10 > mias.len() * 6 { continue }
+        let igual: bool = dicen_lo_mismo(h, ho)
+        // De un Word sale un PDF, pero de un PDF no se vuelve al Word: el PDF nunca lo reemplaza.
+        let nueva: Option<bool> = if igual && es_exportado(h) != es_exportado(ho) { .Some(!es_exportado(h)) }
+            else { cual_es_nueva(f, x, i, d) }
+        let aparte: Aparte = if nueva == .Some(false) { quedo_aparte(f, x, i, d) } else { .No }
+        let superada: u64 = if nueva != .Some(false) { 0 } else { match aparte { .Si => 1, .Quiza => 2, .No => 3 } }
+        let gana: bool = if r.otra is .None { true } else if superada != mejor.0 { superada > mejor.0 } else { faltan < mejor.1 }
+        if gana {
+            mejor = (superada, faltan)
+            r.nueva = nueva
+            r.otra = .Some(d)
+            r.propios = .Some(faltan)
+            r.aparte = aparte
+            r.por_fecha = nueva == .Some(false) && (if f.sueltos { !con_prueba(f, x, d.0) } else { aparte == .Quiza })
+            r.destino = if igual { .MismoDocumento } else if misma_forma(h, ho) { .MismoTexto } else if faltan == 0 { .Incluido } else { .OtraVersion }
+        }
+    }
+    if r.otra is .None { return con_el_mismo_nombre(f, x, i, move r) }
+    r
+}
+
+/// ¿El orden entre dos archivos sueltos sale de algo mejor que la fecha?
+fn con_prueba(f: Familia, x: u64, y: u64) -> bool {
+    let .Some(p) = f.par(x, y) else { return false }
+    for c in p.cambios { if c.prueba != .Fecha { return true } }
+    false
+}
+
+fn misma_forma(a: Huella, b: Huella) -> bool {
+    if a is .Texto { texto: x } && b is .Texto { texto: y } { return x.forma == y.forma }
+    false
+}
+
+/// ¿Es más nueva la de `x` que la de `d`?
+fn cual_es_nueva(f: Familia, x: u64, i: u64, d: (u64, u64)) -> Option<bool> {
+    if f.par(x, d.0) is .Some(p) {
+        for k in p.cambios {
+            if (p.a == x && k.a == i && k.b == d.1) || (p.b == x && k.b == i && k.a == d.1) { return p.nueva_es(k, x) }
+        }
+    }
+    let .Some(a) = f.nacidos.get_cloned(f.copias[x].archivos[i].id) else { return .None }
+    let .Some(b) = f.nacidos.get_cloned(f.copias[d.0].archivos[d.1].id) else { return .None }
+    match por_fechas(a, b) { .A => .Some(true), .B => .Some(false), .NoSe => .None }
+}
+
+/// La versión de `x` quedó más vieja que `d`. ¿Ya era así cuando las copias se separaron?
+fn quedo_aparte(f: Familia, x: u64, i: u64, d: (u64, u64)) -> Aparte {
+    if f.sueltos { return .No }
+    let .Some(p) = f.par(x, d.0) else { return .Quiza }
+    for k in p.cambios {
+        // Git ya la conocía de antes.
+        if k.prueba == .Git && ((p.a == x && k.a == i && k.b == d.1) || (p.b == x && k.b == i && k.a == d.1)) { return .No }
+    }
+    let a = f.copias[x].archivos[i]
+    // Tiene la fecha en que se copió: nadie la tocó desde entonces.
+    if !f.copias[x].fecha_vale(a) { return .No }
+    if p.desde is .Some(j) && a.fecha <= j { return .No }
+    if p.hasta is .Some(h) && a.fecha > h { return .Si }
+    .Quiza
+}
+
+/// Cuando no se puede mirar adentro, lo único que emparenta dos archivos es estar en el mismo lugar.
+fn con_el_mismo_nombre(f: Familia, x: u64, i: u64, move r: Riesgo) -> Riesgo {
+    let a = f.copias[x].archivos[i]
+    for y in 0..f.copias.len() {
+        if y == x { continue }
+        let .Some(j) = f.en_lugar(y, a.ruta) else { continue }
+        let n: Option<bool> = cual_es_nueva(f, x, i, (y, j))
+        let aparte: Aparte = if n == .Some(false) { quedo_aparte(f, x, i, (y, j)) } else { .No }
+        if r.otra is .None || (n == .Some(false) && (r.nueva != .Some(false) || aparte == .No)) {
+            r.otra = .Some((y, j))
+            r.destino = .OtraVersion
+            r.nueva = n
+            r.aparte = aparte
+            r.por_fecha = n == .Some(false) && (if f.sueltos { !con_prueba(f, x, y) } else { aparte == .Quiza })
+        }
+    }
+    r
+}
+
+// ---------- Con cuáles alcanza ----------
+
+/// Los grupos más chicos de copias con los que no se pierde nada.
+pub struct Plan {
+    /// Sin perder ni una versión vieja.
+    pub todo: Vec<u64>,
+    /// Aceptando perder versiones viejas.
+    pub ultimo: Vec<u64>,
+}
+
+fn bit(i: u64) -> u64 { 1u64 << i }
+
+pub fn planear(f: Familia, v: Vec<Veredicto>) -> Plan {
+    let n: u64 = f.copias.len()
+    // Cada cosa a cuidar es la lista de copias que la tienen; alcanza con quedarse con una de ellas.
+    let estricto: Set<u64> = Set.new()
+    let flexible: Set<u64> = Set.new()
+    let tienen: Vec<u64> = Vec.filled(f.donde.len(), 0)
+    let importan: Vec<bool> = Vec.filled(f.donde.len(), false)
+    // De una versión vieja a la que la reemplaza.
+    let reemplazos: Vec<(u64, u64)> = []
+    for i in 0..f.donde.len() {
+        let id: git.Oid = f.donde.keys_view()[i]
+        for d in f.donde.values_view()[i] {
+            let a = f.copias[d.0].archivos[d.1]
+            if a.generado { continue }
+            tienen[i] = tienen[i] | bit(d.0)
+            if a.peso > 0 { importan[i] = true }
+        }
+        for y in 0..n { if f.copias[y].historia.contenidos.contains(id) { tienen[i] = tienen[i] | bit(y) } }
+        if importan[i] { estricto.insert(tienen[i]) }
+    }
+    for x in 0..n {
+        for r in v[x].riesgos {
+            let .Some(o) = r.otra else { continue }
+            if !r.es_viejo() { continue }
+            let de = f.donde.index_of_opt(f.copias[x].archivos[r.archivo].id)
+            let a = f.donde.index_of_opt(f.copias[o.0].archivos[o.1].id)
+            if de is .Some(p) && a is .Some(q) { reemplazos.push((p, q)) }
+        }
+    }
+    // Una versión vieja se da por cuidada donde esté la que la reemplazó, o la que reemplazó a esa.
+    for _ in 0..n { for e in reemplazos { tienen[e.0] = tienen[e.0] | tienen[e.1] } }
+    for i in 0..tienen.len() { if importan[i] { flexible.insert(tienen[i]) } }
+    for x in 0..n {
+        for o in f.copias[x].historia.commits.keys_view() {
+            let m: u64 = 0
+            for y in 0..n { if f.copias[y].historia.commits.contains(o) { m = m | bit(y) } }
+            estricto.insert(m)
+            flexible.insert(m)
+        }
+        if v[x].a_ciegas {
+            estricto.insert(bit(x))
+            flexible.insert(bit(x))
+        }
+    }
+    // Lo que es parte de un proyecto se queda siempre, aunque esté repetido.
+    for x in 0..n { if f.copias[x].parte_de is .Some(_) {
+        estricto.insert(bit(x))
+        flexible.insert(bit(x))
+    } }
+    let vidas: Vec<i64> = f.preferencias()
+    Plan { todo: alcanza(estricto, n, vidas), ultimo: alcanza(flexible, n, vidas) }
+}
+
+/// Más copias que esto no entran en la cuenta.
+pub const MAX_COPIAS: u64 = 60
+
+fn alcanza_de_a_una(grupos: Set<u64>, n: u64) -> Vec<u64> {
+    let elegidas: u64 = 0
+    while true {
+        let mejor: u64 = n
+        let cubre: u64 = 0
+        for i in 0..n {
+            let c: u64 = 0
+            for g in grupos.items_view() { if g & elegidas == 0 && g & bit(i) != 0 { c = c + 1 } }
+            if c > cubre {
+                cubre = c
+                mejor = i
+            }
+        }
+        if mejor == n { break }
+        elegidas = elegidas | bit(mejor)
+    }
+    [i for i in 0..n if elegidas & bit(i) != 0]
+}
+
+/// Con cuál conviene quedarse si varias sirven igual: la más nueva, y entre idénticas, la que no parece la repetida.
+pub fn Familia.preferencias(f: Familia) -> Vec<i64> {
+    let r: Vec<i64> = []
+    for i in 0..f.copias.len() {
+        let c = f.copias[i]
+        // Entre idénticas la fecha no dice nada: vale la más nueva para todas.
+        let vida: i64 = c.vida_o_sello() ?? 0
+        for p in f.pares {
+            if p.orden != .Iguales || (p.a != i && p.b != i) { continue }
+            vida = std.num.max(vida, f.copias[if p.a == i { p.b } else { p.a }].vida_o_sello() ?? 0)
+        }
+        let nombre: str = if f.sueltos && c.archivos.len() > 0 { c.archivos[0].ruta.clone() } else { std.path.file_name(c.base) ?? "" }
+        let n: str = sin_acentos(nombre)
+        let resta: u64 = std.num.min(c.base.len() + nombre.len(), 90000)
+        // "informe (1).pdf", "informe - copia.pdf"
+        if n.contains("copia") || n.contains("copy") || n.contains("(") { resta = resta + 500000 }
+        let ruta: str = sin_acentos("${c.base}/")
+        if ruta.contains("/descargas/") || ruta.contains("/downloads/") { resta = resta + 200000 }
+        r.push(std.num.max(vida, 0) * 1000000 + 999999 - resta.to_i64())
+    }
+    r
+}
+
+/// La combinación más chica que toca todos los grupos; si empatan, la que tiene la copia más nueva.
+/// Hasta 12 copias se prueban todas las combinaciones; con más, se va eligiendo la que más cubre.
+fn alcanza(grupos: Set<u64>, n: u64, vidas: Vec<i64>) -> Vec<u64> {
+    if n > 12 { return alcanza_de_a_una(grupos, n) }
+    let mejor: u64 = bit(n) - 1
+    let cuantas: u64 = n
+    let nueva: i64 = 0
+    for k in 1..bit(n) {
+        let c: u64 = 0
+        let vida: i64 = 0
+        for i in 0..n { if k & bit(i) != 0 {
+            c = c + 1
+            vida = std.num.max(vida, vidas[i])
+        } }
+        if c > cuantas || (c == cuantas && vida <= nueva) { continue }
+        let cubre: bool = true
+        for g in grupos.items_view() { if g & k == 0 {
+            cubre = false
+            break
+        } }
+        if cubre {
+            mejor = k
+            cuantas = c
+            nueva = vida
+        }
+    }
+    [i for i in 0..n if mejor & bit(i) != 0]
+}

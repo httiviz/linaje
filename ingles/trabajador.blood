@@ -1,0 +1,187 @@
+// Generado por herramientas/generar.py a partir de ../trabajador.blood. No editar acá.
+namespace linaje_en
+
+/// Cuenta el avance en la pantalla y se corta cuando la pantalla ya pidió otra cosa.
+pub layer linaje_en.Avance.EnPantalla(salida: view std.sync.Channel<Novedad>, vigente: view std.sync.Atomic<u64>, waker: terminal.Waker, numero: u64): linaje_en.Avance
+    needs { terminal.TermWakeSys }
+{
+    fn decir(que: str, hecho: u64, total: u64) {
+        // Si la pantalla está atrasada, este aviso no hace falta: ya viene otro.
+        let _ = salida.try_send(.Avance { numero, que: que.clone(), hecho, total })
+        let _ = waker.wake()
+    }
+    fn cortado() -> bool { el_vigente(vigente) != numero }
+}
+
+fn el_vigente(a: std.sync.Atomic<u64>) -> u64 { a.load(.Acquire) }
+
+fn hacer(t: Tarea, numero: u64) -> Novedad
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks, linaje_en.Avance, sistema.Nativo }
+{
+    match t {
+        .Revisar { raiz, clase } => {
+            let h: Hallazgos = buscar_copias(raiz, clase)
+            .Revisado { numero, mirados: h.mirados, ilegibles: h.ilegibles, casos: juzgar_grupos(h.grupos, false) }
+        },
+        .Detallar { rutas, clase } => {
+            let f: Familia = familia_de_grupo(Grupo { rutas: rutas.clone(), clase }) catch { std.sys.IoError { .. } => {
+                return .Fallo { numero, texto: "One of the copies is no longer where it was." }
+            } }
+            .Detallado { numero, texto: informe(f, juzgar(f), false, Pintor { si: true }) }
+        },
+        .Limpiar { lista } => limpiar_lista(lista, numero),
+        .Proponer { base } => match proponer(base) {
+            .Ok(p) => .Propuesto { numero, propuesta: p.clone() },
+            .Err(e) => .Fallo { numero, texto: e.clone() },
+        },
+        .Acomodar { propuesta } => {
+            let o: Ordenado = acomodar(propuesta, std.sys.Clock.wall().ns / 1000000)
+            .Terminado { numero, texto: "Done: ${cuantos(o.movidos, "file tidied", "files tidied")}. It can be undone.", avisos: o.avisos.clone() }
+        },
+        .Deshacer => {
+            let d: Deshecho = deshacer(tanda_para_deshacer())
+            .Terminado { numero, texto: "Done: ${cuantos(d.vueltos, "item", "items")} put back.", avisos: d.avisos.clone() }
+        },
+        .Informe { rutas, clase } => {
+            let donde: str = "${carpeta_de_registro()}/report.html"
+            try {
+                let f: Familia = familia_de_grupo(Grupo { rutas: rutas.clone(), clase })?
+                crear_privada(carpeta_de_registro())?
+                std.sys.Fs.write(donde, std.bytes.of_str(pagina(juntar_datos(f, juzgar(f)))))?
+            } catch { std.sys.IoError { .. } => { return .Fallo { numero, texto: "I could not build the report." } } }
+            abrir_con_el_sistema(donde)
+            .Terminado { numero, texto: "The report is in ${corta(donde, casa())}", avisos: [] }
+        },
+    }
+}
+
+/// Las que se marcaron, de a una y comprobando cada una justo antes.
+fn limpiar_lista(lista: Vec<Sacar>, numero: u64) -> Novedad
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks, linaje_en.Avance, sistema.Nativo }
+{
+    let tanda: i64 = std.sys.Clock.wall().ns / 1000000
+    let sacadas: Vec<str> = []
+    let avisos: Vec<str> = []
+    let liberado: u64 = 0
+    for k in 0..lista.len() {
+        // Lo que ya se movió queda movido y anotado; el resto no se toca.
+        if linaje_en.Avance.cortado() { break }
+        linaje_en.Avance.decir("To the trash", k, lista.len())
+        let x = lista[k]
+        match limpiar_una(x.grupo, x.clase, x.ruta, tanda) {
+            .Ok(_) => {
+                sacadas.push(x.ruta.clone())
+                liberado = liberado + x.peso
+            },
+            .Err(e) => { avisos.push("${std.path.file_name(x.ruta) ?? x.ruta}: ${e}.") },
+        }
+    }
+    .Limpiado { numero, sacadas, liberado, avisos }
+}
+
+/// Los programas de Windows se piden con su ruta entera: por el nombre solo, primero se busca en la carpeta actual,
+/// y ahí puede haber cualquier cosa que se llame igual.
+pub fn carpeta_de_windows() -> str needs { std.sys.Env } { carpeta_de_variable("SystemRoot", "C:/Windows") }
+
+/// Abre una carpeta o un informe con el programa que use el sistema, sin quedarse esperando.
+pub fn abrir_con_el_sistema(ruta: str) needs { std.sys.Env, std.sys.Process } {
+    let c: std.sys.Command = match std.os.target() {
+        .Windows => std.sys.command("${carpeta_de_windows()}/explorer.exe"),
+        .MacOs => std.sys.command("/usr/bin/open"),
+        _ => std.sys.command("/bin/sh"),
+    }
+    if std.os.target() is .Windows { c.args.push(ruta.replace("/", "\\")) }
+    else if std.os.target() is .MacOs { c.args.push(ruta.clone()) }
+    else {
+        for a in ["-c", "xdg-open \"$$1\" >/dev/null 2>&1 &", "sh"] { c.args.push(a.clone()) }
+        c.args.push(ruta.clone())
+    }
+    c.stdout = .Null
+    c.stderr = .Null
+    c.timeout_ns = 10000000000
+    try { let _ = std.sys.Process.run_status(c)? } catch { std.sys.IoError { .. } => () }
+}
+
+/// Las variables del sistema, copiadas al empezar: leerlas desde otro hilo no es seguro.
+layer linaje_en.EntornoCopiado(move vars: Vec<std.sys.EnvEntryBytes>): std.sys.Env {
+    fn var(name: str) -> Option<str> {
+        for v in vars { if str.from_utf8_lossy(v.key.view_of()) == name { return .Some(str.from_utf8_lossy(v.value.view_of())) } }
+        .None
+    }
+    fn var_bytes(name: str) -> Option<std.bytes.Bytes> {
+        for v in vars { if str.from_utf8_lossy(v.key.view_of()) == name { return .Some(v.value.clone()) } }
+        .None
+    }
+    fn vars_bytes() -> Vec<std.sys.EnvEntryBytes> { vars.clone() }
+    fn arg(_i: u64) -> Option<str> { .None }
+    fn arg_bytes(_i: u64) -> Option<std.bytes.Bytes> { .None }
+    fn hostname() -> str fails { std.sys.IoError } { "" }
+}
+
+pub fn trabajar(tareas: std.sync.Channel<(u64, Tarea)>, salida: std.sync.Channel<Novedad>, vigente: std.sync.Atomic<u64>, waker: terminal.Waker, entorno: Vec<std.sys.EnvEntryBytes>)
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks, terminal.TermWakeSys, sistema.Nativo }
+{
+    while true {
+        let (numero, t) = tareas.recv() catch { std.sync.ChannelClosed {} => { return } }
+        let n: Novedad = provide { linaje_en.EntornoCopiado(entorno.clone()), linaje_en.Avance.EnPantalla(salida, vigente, waker, numero) } { hacer(t, numero) }
+        let _ = salida.send(move n)
+        let _ = waker.wake()
+    }
+}
+
+/// Lo que devuelve la pantalla si se pidió cambiar de idioma: hay que volver a abrirla en el otro.
+pub const OTRO_IDIOMA: u8 = 100
+
+/// Abre la pantalla y la atiende hasta que se cierre. El trabajo pesado va por su lado, así las teclas nunca esperan.
+pub fn abrir_pantalla() -> u8
+    needs {
+        std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup,
+        terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, sistema.Nativo,
+    }
+{
+    let config = tui.RunConfig { title: "Linaje", probes: false }
+    let rt = tui.Runtime.new<Novedad>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
+    rt.set_theme(tema(rt.caps.color))
+    let wake = terminal.WakeChannel.open()
+    defer terminal.WakeChannel.close(move wake)
+    let waker: terminal.Waker = wake.waker()
+    let novedades = std.sync.Channel.new<Novedad>(16)
+    defer std.sync.Channel.release(novedades)
+    let tareas = std.sync.Channel.new<(u64, Tarea)>(4)
+    defer std.sync.Channel.release(tareas)
+    let vigente = std.sync.Atomic.new(0u64)
+    let s: Pantalla = Pantalla.nueva()
+    let entorno: Vec<std.sys.EnvEntryBytes> = std.sys.Env.vars_bytes()
+    let salio: i32 = 1
+    scope {
+        let ayudante = fork { trabajar(tareas, novedades, vigente, waker, entorno) }
+        salio = tui.run(
+            mut rt, mut s, config, wake, novedades,
+            { mut s, mut v => s.dibujar(mut v) },
+            { mut s, move n =>
+                let a: tui.Action = s.al_llegar(move n)
+                despachar(mut s, tareas, vigente)
+                a
+            },
+            { mut s, ev, rx =>
+                let a: tui.Action = s.al_teclear(ev, rx)
+                despachar(mut s, tareas, vigente)
+                a
+            },
+        )
+        // Al salir, lo que se esté haciendo se corta en el próximo paso.
+        vigente.store(0, .Release)
+        std.sync.Channel.close(tareas)
+        std.sync.Channel.close(novedades)
+        let _ = std.tasks.Task.join(move ayudante)
+    }
+    if s.otro_idioma { OTRO_IDIOMA } else if salio == 0 { 0 } else { 1 }
+}
+
+/// Le pasa al trabajador lo que la pantalla haya pedido, y le avisa cuál es la tarea que sigue interesando.
+fn despachar(mut s: Pantalla, tareas: std.sync.Channel<(u64, Tarea)>, vigente: std.sync.Atomic<u64>) {
+    vigente.store(s.numero, .Release)
+    let .Some(t) = s.pendiente.clone() else { return }
+    s.pendiente = .None
+    let _ = tareas.try_send((s.numero, t))
+}

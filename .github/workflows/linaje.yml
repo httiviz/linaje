@@ -1,0 +1,203 @@
+# Compila y prueba Linaje en Linux, Mac y Windows. Con una etiqueta v1.2.3 además publica los archivos para descargar.
+name: Linaje
+
+on:
+  push:
+    branches: [main]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  # La misma versión que dice package.blood. El código se compila con --opt 1: con más, esta versión puede equivocarse.
+  BLOOD_VERSION: "0.0.26"
+  # Que ande en cualquier procesador de 64 bits, no solo en uno igual al de GitHub.
+  BLOOD_CPU: generic
+  LLVM_VERSION: "21.1.8"
+  LLVM_ARCHIVO: "clang+llvm-21.1.8-x86_64-pc-windows-msvc.tar.xz"
+  LLVM_SHA256: "749d22f565fcd5718dbed06512572d0e5353b502c03fe1f7f17ee8b8aca21a47"
+
+jobs:
+  compilar:
+    name: ${{ matrix.para }}
+    runs-on: ${{ matrix.equipo }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { para: linux-x86_64, equipo: ubuntu-24.04 }
+          - { para: linux-arm64, equipo: ubuntu-24.04-arm }
+          - { para: macos-arm64, equipo: macos-15 }
+          - { para: windows-x86_64, equipo: windows-2025 }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Lo que necesita Blood (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends clang lld binutils
+
+      - name: Blood (Linux y Mac)
+        if: runner.os != 'Windows'
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD_VERSION/tools/install/install.sh" -o "$RUNNER_TEMP/blood.sh"
+          bash "$RUNNER_TEMP/blood.sh" --version "$BLOOD_VERSION"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: LLVM y Visual Studio (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $archivo = Join-Path $env:RUNNER_TEMP $env:LLVM_ARCHIVO
+          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$($env:LLVM_VERSION)/$($env:LLVM_ARCHIVO.Replace('+', '%2B'))"
+          curl.exe -fsSL --retry 3 -o $archivo $url
+          if ($LASTEXITCODE -ne 0) { throw "no pude bajar LLVM" }
+          if ((Get-FileHash $archivo -Algorithm SHA256).Hash.ToLowerInvariant() -ne $env:LLVM_SHA256) { throw "LLVM no es el que esperaba" }
+          $llvm = "C:\llvm"
+          New-Item -ItemType Directory -Force -Path $llvm | Out-Null
+          & "$env:SystemRoot\System32\tar.exe" -xf $archivo -C $llvm --strip-components=1
+          if ($LASTEXITCODE -ne 0) { throw "no pude abrir LLVM" }
+          "$llvm\bin" | Out-File $env:GITHUB_PATH -Append -Encoding utf8
+          "BLOOD_LLVM_DLL=$llvm\bin\LLVM-C.dll" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "BLOOD_LIBLLVM=$llvm\bin\LLVM-C.dll" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+
+          $vswhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw "no encontré Visual Studio" }
+          $antes = $env:PATH -split ';'
+          Import-Module (Join-Path $vs "Common7\Tools\Microsoft.VisualStudio.DevShell.dll")
+          Enter-VsDevShell -VsInstallPath $vs -Arch amd64 -HostArch amd64 -SkipAutomaticLocation | Out-Null
+          foreach ($p in $env:PATH -split ';') { if ($p -and $antes -notcontains $p) { $p | Out-File $env:GITHUB_PATH -Append -Encoding utf8 } }
+          foreach ($v in "INCLUDE", "LIB", "LIBPATH", "WindowsSdkDir", "WindowsSDKVersion", "VCToolsInstallDir") {
+            $x = [Environment]::GetEnvironmentVariable($v)
+            if ($x) { "$v=$x" | Out-File $env:GITHUB_ENV -Append -Encoding utf8 }
+          }
+
+      - name: Blood (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/v$($env:BLOOD_VERSION)/tools/install/install.ps1" -OutFile "$env:RUNNER_TEMP\blood.ps1"
+          pwsh -NoProfile -File "$env:RUNNER_TEMP\blood.ps1" -Version $env:BLOOD_VERSION
+          if ($LASTEXITCODE -ne 0) { throw "no pude instalar Blood" }
+          Join-Path $HOME ".blood\bin" | Out-File $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Lo generado está al día
+        run: |
+          command -v python3 > /dev/null || python3() { python "$@"; }
+          PYTHONUTF8=1 python3 herramientas/generar.py --comprobar
+
+      - name: Compilar
+        run: |
+          blood --version
+          blood pkg fetch
+          blood load .
+          blood build --opt 1 linaje.main -o "linaje${{ runner.os == 'Windows' && '.exe' || '' }}"
+
+      - name: Pruebas del código
+        run: blood test
+
+      - name: Pruebas del programa
+        run: |
+          command -v python3 > /dev/null || python3() { python "$@"; }
+          git config --global init.defaultBranch main
+          python3 -m venv "$RUNNER_TEMP/python"
+          if [ "$RUNNER_OS" = Windows ]; then py="$RUNNER_TEMP/python/Scripts/python"; otro=pywinpty==3.1.2; else py="$RUNNER_TEMP/python/bin/python"; otro=; fi
+          "$py" -m pip install -q --only-binary :all: pillow==13.0.0 pyte==0.8.2 $otro
+          PYTHONUTF8=1 "$py" pruebas/todas.py 30
+
+      - name: Armar el paquete
+        run: |
+          d="linaje-${{ matrix.para }}"
+          mkdir -p "paquete/$d"
+          cp README.md LEEME.md LICENSE LICENCIAS-DE-TERCEROS.txt "paquete/$d/"
+          cd paquete
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp ../linaje.exe "$d/"
+            7z a -bso0 "$d.zip" "$d"
+          else
+            cp ../linaje "$d/"
+            tar -czf "$d.tar.gz" "$d"
+          fi
+          rm -r "$d"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linaje-${{ matrix.para }}
+          path: paquete/*
+          if-no-files-found: error
+
+  publicar:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: compilar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: paquetes
+          merge-multiple: true
+      - name: La etiqueta es la versión de package.blood
+        run: |
+          grep -q "version: \"${GITHUB_REF_NAME#v}\"" package.blood
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd paquetes
+          sha256sum linaje-* > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Linaje ${GITHUB_REF_NAME#v}" --generate-notes linaje-* SHA256SUMS.txt
+
+  instalar:
+    # Lo mismo que hace una persona al instalarlo, con los archivos recién publicados.
+    name: instalar en ${{ matrix.equipo }}
+    needs: publicar
+    runs-on: ${{ matrix.equipo }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        equipo: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025]
+    env:
+      LINAJE_VERSION: ${{ github.ref_name }}
+      BASE: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.ref_name }}
+    steps:
+      - name: Linux y Mac
+        if: runner.os != 'Windows'
+        run: |
+          curl -fsSL "$BASE/instalar.sh" | sh
+          "$HOME/.local/bin/linaje" --help
+      - name: Windows PowerShell 5
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          irm "$env:BASE/instalar.ps1" | iex
+          linaje --help
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: PowerShell 7, encima del anterior
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          irm "$env:BASE/instalar.ps1" | iex
+          linaje --help
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $clave = Get-Item "HKCU:\Environment"
+          if (@($clave.GetValue("Path", "", "DoNotExpandEnvironmentNames") -split ";" | Where-Object { $_ -like "*\Programs\linaje" }).Count -ne 1) { throw "el PATH quedó mal" }

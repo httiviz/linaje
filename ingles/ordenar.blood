@@ -1,0 +1,228 @@
+// Generado por herramientas/generar.py a partir de ../ordenar.blood. No editar acá.
+namespace linaje_en
+
+/// Un archivo suelto y a dónde iría.
+pub struct Acomodo { pub de: str, pub a: str }
+
+/// Una carpeta de destino con lo que le toca.
+pub struct Estante {
+    /// Cómo se muestra: "Documentos", o la ruta corta si está en otro lado.
+    pub nombre: str,
+    pub ruta: str,
+    pub nueva: bool,
+    pub acomodos: Vec<Acomodo>,
+}
+
+pub struct Propuesta {
+    pub base: str,
+    pub estantes: Vec<Estante>,
+    /// Los que ya están iguales en su lugar.
+    pub repetidos: Vec<str>,
+    /// Los que se quedan donde están, y por qué.
+    pub desconocidos: Vec<str>,
+    pub delicados: Vec<str>,
+}
+
+pub fn Propuesta.cuantos(p: Propuesta) -> u64 {
+    let n: u64 = 0
+    for e in p.estantes { n = n + e.acomodos.len() }
+    n
+}
+
+const TIPOS: [Tipo; 7] = [.Documento, .Imagen, .Video, .Musica, .Comprimido, .Programa, .Codigo]
+
+/// Los nombres que puede tener la carpeta de cada tipo. Si ya existe una se usa esa; si no, se crea con el primero.
+fn nombres_de(t: Tipo) -> Vec<str> {
+    match t {
+        .Documento => ["Documents", "Documentos"],
+        .Imagen => ["Pictures", "Fotos", "Imágenes", "Images"],
+        .Video => ["Videos"],
+        .Musica => ["Music", "Música"],
+        .Comprimido => ["Archives", "Comprimidos"],
+        .Programa => ["Programs", "Instaladores", "Programas"],
+        .Codigo => ["Code", "Código"],
+        .Desconocido => [],
+    }
+}
+
+/// Terminaciones de lo que otro programa está usando o necesita ahí: descargas a medias, accesos directos, configuración.
+const DE_PASO: [str; 14] = [
+    "crdownload", "part", "partial", "download", "tmp", "opdownload", "desktop", "lnk", "url", "webloc", "ini", "lock", "conf", "torrent",
+]
+const DE_CONFIGURACION: [str; 8] = [
+    "package-lock.json", "tsconfig.json", "composer.json", "requirements.txt", "docker-compose.yml", "manifest.json", "pnpm-workspace.yaml", "Dockerfile",
+]
+
+/// Mira los archivos sueltos de una carpeta y dice a dónde iría cada uno. No toca nada, ni mira adentro de las subcarpetas.
+pub fn proponer(base: str) -> Result<Propuesta, str> needs { std.sys.Env, std.sys.Fs } {
+    let l = std.sys.Fs.list_lossless(base) catch { std.sys.IoError { .. } => { return .Err("I can't open ${base}.") } }
+    let personal: bool = base == casa()
+    let conocida: bool = personal || es_conocida(base)
+    let proyecto: bool = false
+    for e in l.entries {
+        if esta(PROYECTOS[..], e.name) || esta(DUENOS[..], e.name) { proyecto = true }
+        if es_de_programa(e.name) && !conocida { return .Err("A program lives there: moving its files may break it.") }
+    }
+    if !conocida && (proyecto || proyecto_de(base) is .Some(_)) { return .Err("That is part of a project: moving its files may break it.") }
+    let p = Propuesta { base: base.clone(), estantes: [], repetidos: [], desconocidos: [], delicados: [] }
+    let subcarpetas: Vec<str> = []
+    for e in l.entries { if e.kind == .Dir { subcarpetas.push(e.name.clone()) } }
+    let sitios: Vec<Conocida> = lugares()
+    for t in TIPOS {
+        let nombres: Vec<str> = nombres_de(t)
+        // En Imágenes, las imágenes ya están en su lugar.
+        let aca: str = sin_acentos(std.path.file_name(base) ?? "")
+        let en_su_lugar: bool = false
+        for n in nombres { if sin_acentos(n) == aca { en_su_lugar = true } }
+        if en_su_lugar && !personal { continue }
+        let destino: str = if personal { destino_en_casa(t, sitios) } else { pegar(base, nombre_en_uso(nombres, subcarpetas)) }
+        let mios: Vec<Acomodo> = []
+        let puestos: Set<str> = Set.new()
+        for e in l.entries {
+            if e.kind != .File || tipo_de_archivo(e.name) != t { continue }
+            let de: str = pegar(base, e.name)
+            if es_delicado(e.name, subcarpetas) || (t == .Codigo && (proyecto || personal)) || destino == "" {
+                if !e.name.starts_with(".") && !es_basura(e.name) { p.delicados.push(e.name.clone()) }
+                continue
+            }
+            match lugar_libre(de, destino, e.name, puestos) {
+                .Some(a) => {
+                    puestos.insert(a.clone())
+                    mios.push(Acomodo { de, a })
+                },
+                .None => { p.repetidos.push(e.name.clone()) },
+            }
+        }
+        if mios.len() == 0 { continue }
+        p.estantes.push(Estante {
+            nombre: if personal { corta(destino, base) } else { std.path.file_name(destino) ?? destino.clone() },
+            nueva: !(std.sys.Fs.exists(destino) ?? false), ruta: destino, acomodos: mios,
+        })
+    }
+    for e in l.entries {
+        // Lo que deja el sistema por su cuenta (desktop.ini, Thumbs.db) no es de nadie: ni se nombra.
+        if e.kind == .File && !e.name.starts_with(".") && !es_basura(e.name) && tipo_de_archivo(e.name) == .Desconocido {
+            if es_delicado(e.name, subcarpetas) { p.delicados.push(e.name.clone()) } else { p.desconocidos.push(e.name.clone()) }
+        }
+    }
+    .Ok(move p)
+}
+
+fn nombre_en_uso(nombres: Vec<str>, subcarpetas: Vec<str>) -> str {
+    for n in nombres { for s in subcarpetas { if sin_acentos(s) == sin_acentos(n) { return s.clone() } } }
+    nombres[0].clone()
+}
+
+/// En la carpeta personal cada cosa va a la carpeta de siempre; lo que se baja, adentro de Descargas.
+fn destino_en_casa(t: Tipo, sitios: Vec<Conocida>) -> str {
+    let clave: str = match t {
+        .Documento => "documentos", .Imagen => "imagenes", .Video => "videos", .Musica => "musica", .Comprimido | .Programa => "descargas", _ => "",
+    }
+    for s in sitios {
+        if s.clave != clave { continue }
+        return if t == .Comprimido || t == .Programa { "${s.ruta}/${nombres_de(t)[0]}" } else { s.ruta.clone() }
+    }
+    ""
+}
+
+/// Archivos que no conviene mover aunque se sepa qué son.
+fn es_delicado(nombre: str, subcarpetas: Vec<str>) -> bool {
+    if nombre.starts_with(".") || es_basura(nombre) || esta(DE_PASO[..], extension(nombre)) { return true }
+    if esta(PROYECTOS[..], nombre) || esta(DUENOS[..], nombre) || esta(DE_CONFIGURACION[..], nombre) { return true }
+    // Una página guardada con el navegador viene con su carpeta al lado.
+    let punto: u64 = nombre.rfind(".") ?? nombre.len()
+    let sin: str = nombre[0..punto].clone()
+    for s in subcarpetas { if s == "${sin}_files" || s == "${sin}_archivos" { return true } }
+    false
+}
+
+/// El primer nombre que no pise nada. `.None` si allá ya hay uno idéntico.
+fn lugar_libre(de: str, destino: str, nombre: str, puestos: Set<str>) -> Option<str> needs { std.sys.Fs } {
+    for n in 1..10000u64 {
+        let a: str = "${destino}/${if n == 1 { nombre.clone() } else { con_numero(nombre, n) }}"
+        if puestos.contains_str(a) { continue }
+        if !(std.sys.Fs.exists(a) ?? true) { return .Some(a) }
+        if son_iguales(de, a) { return .None }
+    }
+    .None
+}
+
+fn son_iguales(a: str, b: str) -> bool needs { std.sys.Fs } {
+    try {
+        let x = std.sys.Fs.lstat(a)?
+        let y = std.sys.Fs.lstat(b)?
+        if x.kind != .File || y.kind != .File || x.len != y.len { return false }
+        let i = identidad(a, x.len)?
+        let j = identidad(b, y.len)?
+        i.id is .Some(p) && j.id is .Some(q) && p == q
+    } catch { std.sys.IoError { .. } => false }
+}
+
+pub struct Ordenado { pub movidos: u64, pub avisos: Vec<str> }
+
+/// Hace lo propuesto. Anota cada cambio antes de hacerlo y nunca pisa un archivo.
+pub fn acomodar(p: Propuesta, tanda: i64) -> Ordenado needs { std.sys.Env, std.sys.Fs } {
+    let r = Ordenado { movidos: 0, avisos: [] }
+    for e in p.estantes {
+        let creada: bool = false
+        let antes: u64 = r.movidos
+        let lista: bool = try {
+            if !std.sys.Fs.exists(e.ruta)? {
+                anotar(Movimiento { tanda, que: "carpeta", de: "", a: e.ruta.clone() })?
+                std.sys.Fs.make_dir_all(e.ruta)?
+                creada = true
+            }
+            true
+        } catch { std.sys.IoError { kind, .. } => {
+            r.avisos.push("I could not create ${e.nombre}: ${por_que(kind)}.")
+            false
+        } }
+        if !lista { continue }
+        for x in e.acomodos {
+            let nombre: str = std.path.file_name(x.de) ?? x.de.clone()
+            try { anotar(Movimiento { tanda, que: "orden", de: x.de.clone(), a: x.a.clone() })? } catch { std.sys.IoError { .. } => {
+                r.avisos.push("I could not write down the changes to be able to undo them, so I moved nothing else.")
+                return r
+            } }
+            match mover(x.de, x.a) {
+                .Ok(_) => { r.movidos = r.movidos + 1 },
+                .Err(porque) => {
+                    anular(tanda, x.de, x.a)
+                    r.avisos.push("${nombre} stayed where it was: ${porque}.")
+                },
+            }
+        }
+        // Se creó para nada: no se pudo mover ninguno.
+        if creada && r.movidos == antes && carpeta_vacia(e.ruta) {
+            try { std.sys.Fs.remove(e.ruta)? } catch { std.sys.IoError { .. } => () }
+            anular(tanda, "", e.ruta)
+        }
+    }
+    r
+}
+
+/// La propuesta, para la terminal.
+pub fn contar_propuesta(p: Propuesta, pinta: Pintor, casa: str) -> str {
+    let n: u64 = p.cuantos()
+    let donde: str = corta(p.base, casa)
+    let s: str = if n == 0 { "There is nothing to tidy in ${donde}.\n" } else { "In ${donde} there are ${cuantos(n, "loose file that would go", "loose files that would go")} here:\n" }
+    for e in p.estantes {
+        s.push("\n  ${pinta.fuerte(e.nombre)}${if e.nueva { pinta.gris(" (new folder)") } else { "" }}: ${cuantos(e.acomodos.len(), "file", "files")}\n")
+        for k in 0..std.num.min(e.acomodos.len(), 4) { s.push("    ${limpio(std.path.file_name(e.acomodos[k].de) ?? "")}\n") }
+        if e.acomodos.len() > 4 { s.push("    ${pinta.gris("and ${miles(e.acomodos.len() - 4)} more")}\n") }
+    }
+    let quedan: Vec<str> = []
+    if p.repetidos.len() > 0 { quedan.push("${ejemplos(p.repetidos)}: there is already an identical one in its place.") }
+    if p.delicados.len() > 0 { quedan.push("${ejemplos(p.delicados)}: another program may need them there.") }
+    if p.desconocidos.len() > 0 { quedan.push("${ejemplos(p.desconocidos)}: I don't know what they are.") }
+    if quedan.len() > 0 {
+        s.push("\n  These stay where they are:\n")
+        for q in quedan { s.push("    ${q}\n") }
+    }
+    s
+}
+
+fn ejemplos(l: Vec<str>) -> str {
+    let pocos: Vec<str> = [limpio(l[i]) for i in 0..std.num.min(l.len(), 3)]
+    if l.len() > 3 { "${std.text.join(pocos, ", ")} and ${miles(l.len() - 3)} more" } else { enumerar(pocos) }
+}

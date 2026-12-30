@@ -1,0 +1,201 @@
+namespace linaje.tests
+
+fn archivo(ruta: str, id: str, fecha: i64) -> linaje.Archivo {
+    linaje.Archivo { ruta: ruta.clone(), peso: 100, fecha, id: oid(id) }
+}
+
+fn oid(s: str) -> git.Oid { linaje.identidad_de(std.bytes.of_str(s).view_of()) }
+
+fn copia(nombre: str, archivos: Vec<linaje.Archivo>) -> linaje.Copia {
+    linaje.Copia {
+        nombre: nombre.clone(), base: "/$nombre", archivos: archivos.clone(), salteadas: [], ilegibles: [], fechas_sirven: true, sello: 0,
+        gits: [], parte_de: .None, historia: linaje.Historia.vacia(),
+    }
+}
+
+fn doc(texto: str) -> linaje.Huella { linaje.como_documento(std.bytes.of_str(texto).view_of()) }
+
+/// Lo mismo, pero salido de un PDF exportado en esa fecha.
+fn pdf(texto: str, fecha: i64) -> linaje.Huella {
+    let .Documento { texto: t, .. } = doc(texto) else { return .Otra }
+    t.partido = true
+    .Documento { texto: t, ficha: linaje.Ficha { modificado: .Some(fecha), revision: 0, de_exportar: true }, exportado: true }
+}
+
+fn decidir_docs(a: linaje.Huella, fa: i64, b: linaje.Huella, fb: i64) -> (linaje.Quien, linaje.Prueba) {
+    let m: Map<git.Oid, linaje.Huella> = Map.new()
+    m.insert(oid("a"), a.clone())
+    m.insert(oid("b"), b.clone())
+    let ca = copia("a", [archivo("x", "a", fa)])
+    let cb = copia("b", [archivo("x", "b", fb)])
+    let fechas = linaje.fechar([ca.clone(), cb.clone()])
+    linaje.decidir(ca, cb, 0, 0, Map.new(), m, fechas)
+}
+
+test "un PDF exportado hoy de una versión vieja no pasa por ser la última" {
+    let vieja: str = "Informe del equipo\nEl robot suma 14 puntos por partido\nUsa cuatro ruedas"
+    let nueva: str = "Informe del equipo\nEl robot suma 22 puntos por partido\nUsa cuatro ruedas\nGanamos el torneo de diciembre"
+    // El PDF es de hoy y el Word de hace una semana, pero el Word dice cosas que el PDF no.
+    let r = decidir_docs(pdf(vieja, 900000), 900000, doc(nueva), 100000)
+    assert r.0 == .NoSe
+    // Si el Word se tocó después de exportar, ahí sí es el nuevo.
+    let s = decidir_docs(pdf(vieja, 900000), 900000, doc(nueva), 950000)
+    assert s.0 == .B
+    // El mismo texto: el PDF salió del Word.
+    let t = decidir_docs(pdf(vieja, 900000), 900000, doc(vieja), 950000)
+    assert t.0 == .A
+}
+
+test "un Word y su PDF dicen lo mismo aunque el PDF corte los párrafos" {
+    let word = doc("1. Materiales\nEl chasis usa cuatro ruedas omnidireccionales de 3,25 pulgadas\nMotores\n11 W")
+    let hoja = pdf("MATERIALES\nEl chasis usa cuatro ruedas\nomnidireccionales de 3,25 pulgadas\nMotores 11 W", 5)
+    assert linaje.dicen_lo_mismo(word, hoja)
+    // Un número cambiado es un cambio de verdad.
+    let otro = pdf("MATERIALES\nEl chasis usa cuatro ruedas\nomnidireccionales de 32,5 pulgadas\nMotores 11 W", 5)
+    assert !linaje.dicen_lo_mismo(word, otro)
+    // Un número más largo no es el mismo número, ni para adelante ni para atrás.
+    assert linaje.ausentes(doc("La cuota es de 1.500"), pdf("La cuota es de 1.500.000", 5)) == .Some(1)
+    assert linaje.ausentes(doc("5 ruedas de goma"), pdf("Lleva 15 ruedas de goma", 5)) == .Some(1)
+    assert linaje.ausentes(doc("La cuota es de 1.500"), pdf("La cuota es de 1.500, 200 y 300", 5)) == .Some(0)
+    assert linaje.ausentes(doc("Los motores son 11"), pdf("Los motores son 11 22 y 33", 5)) == .Some(0)
+    // Una celda corta no alcanza con que aparezca en cualquier lado.
+    let sin_motor = pdf("MATERIALES\nEl chasis usa cuatro ruedas\nomnidireccionales de 3,25 pulgadas\nPesa 11 W", 5)
+    assert linaje.ausentes(word, sin_motor) == .Some(2)
+}
+
+test "las carpetas que explican dos archivos iguales" {
+    assert linaje.raices_de("/a/web/src/x.js", "/b/web2/src/x.js") == .Some(("/a/web", "/b/web2"))
+    // Nunca una adentro de la otra.
+    let .Some((p, q)) = linaje.raices_de("/a/web/x.js", "/a/web/viejo/x.js") else { return }
+    assert !q.starts_with("$p/") && !p.starts_with("$q/")
+}
+
+test "los nombres de siempre se reconocen como el mismo documento" {
+    for n in ["Informe.docx", "informe FINAL.docx", "Informe final v2 (1).docx", "informe - copia.docx", "INFORME_3.pdf"] {
+        assert linaje.nombre_pelado(n) == "informe"
+    }
+    assert linaje.nombre_pelado("ñandú 2.txt") == "ñandú"
+}
+
+fn v(a: u64, b: u64, orden: linaje.Orden, distancia: u64) -> linaje.Vinculo {
+    linaje.Vinculo { a, b, orden, distancia, seguro: true, juntas: .Some(5) }
+}
+
+test "el árbol cuelga cada copia de la más parecida entre las anteriores" {
+    // 0 -> 1 -> 2, y 3 idéntica a 1.
+    let a = linaje.armar_arbol(4, [
+        v(0, 1, .ViejaA, 2), v(1, 2, .ViejaA, 3), v(0, 2, .ViejaA, 5), v(1, 3, .Iguales, 0), v(0, 3, .ViejaA, 2), v(2, 3, .ViejaB, 3),
+    ][..], [.Some(10), .Some(20), .Some(30), .Some(20)])
+    assert a.ramas.len() == 3
+    assert a.ramas[0].padre is .None
+    assert a.ramas[1].padre == .Some(0) && a.ramas[1].copias.len() == 2
+    assert a.ramas[2].padre == .Some(1)
+    // Dos que cambiaron por su lado salen de un antepasado que no puede ser posterior a ellas.
+    let s = linaje.armar_arbol(2, [linaje.Vinculo { a: 0, b: 1, orden: .Separadas, distancia: 4, seguro: true, juntas: .Some(50) }][..], [.Some(10), .Some(20)])
+    assert s.ramas.len() == 3 && s.ramas[2].copias.len() == 0
+    assert s.ramas[2].fecha == .Some(10)
+}
+
+test "lo que se muestra no rompe la terminal, el comando ni la página" {
+    assert linaje.limpio("a\nb\u{1b}[31m") == "a?b?[31m"
+    // Los mismos códigos escritos de otra forma, y el signo que hace que "foto\u{202e}gpj.exe" se lea "fotoexe.jpg".
+    assert linaje.limpio("a\u{9b}31m") == "a?31m" && linaje.limpio("foto\u{202e}gpj.exe") == "foto?gpj.exe" && linaje.limpio("x\u{2066}y\u{2028}") == "x?y?"
+    assert linaje.limpio("año – «ñandú» 日本 😀") == "año – «ñandú» 日本 😀"
+    assert linaje.corta("/home/ana/a\u{1b}]0;x", "/home/ana") == "~/a?]0;x"
+    if !(std.os.target() is .Windows) { assert linaje.entre_comillas("it's") == "'it'\\''s'" && linaje.entre_comillas("a\u{1b}c") == "'a?c'" }
+    assert linaje.para_windows("C:/a b/uno.txt") == "\"C:/a b/uno.txt\""
+    assert linaje.para_windows("a”;calc;”$$(calc)`.txt") == "\"a?;calc;??(calc)?.txt\""
+    assert linaje.enumerar(["a", "b", "informe"]) == "a, b e informe"
+    assert linaje.enumerar(["a", "hielo"]) == "a y hielo"
+}
+
+fn pedir(palabras: Vec<str>) -> linaje.Pedidos fails { std.NotFound } {
+    match linaje.entender(palabras) { .Ok(p) => p.clone(), .Err(_) => fail std.NotFound {} }
+}
+
+test "se entiende lo que se escribe" {
+    let a = pedir(["documentos", "descargas"])?
+    assert a.accion == .Buscar && a.clase == .Documentos && a.rutas == ["descargas"]
+    let b = pedir(["todo"])?
+    assert b.accion == .Buscar && b.clase == .Todo && b.rutas.len() == 0
+    // Dos carpetas se comparan; una sola se revisa.
+    assert pedir(["web", "web2"])?.accion == .Comparar
+    assert pedir(["web"])?.accion == .Buscar
+    let c = pedir(["limpiar", "fotos", "imagenes"])?
+    assert c.accion == .Limpiar && c.clase == .Fotos && c.rutas == ["imagenes"]
+    // Después de `--` todo es un nombre, aunque parezca una orden.
+    let d = pedir(["--", "fotos", "limpiar"])?
+    assert d.accion == .Comparar && d.rutas == ["fotos", "limpiar"]
+    // Las palabras en inglés valen lo mismo.
+    let e = pedir(["clean", "photos", "pictures"])?
+    assert e.accion == .Limpiar && e.clase == .Fotos && e.rutas == ["pictures"]
+    assert pedir(["tidy", "downloads", "--yes"])?.accion == .Ordenar && pedir(["undo"])?.accion == .Deshacer
+    assert pedir(["merge", "a", "b", "--into", "c"])?.accion == .Unir
+    for mala in ["deshacer x", "limpiar --si", "unir a b", "todo a b", "--nada", "ordenar a --json", "a b --si"] {
+        assert linaje.entender(mala.split(" ")) is .Err(_)
+    }
+}
+
+test "las carpetas conocidas" {
+    let m = linaje.leer_xdg("# nota\nXDG_DOWNLOAD_DIR=\"$$HOME/Descargas\"\nXDG_DESKTOP_DIR=\"$$HOME/\"\nXDG_MUSIC_DIR=\"/datos/Música/\"\n", "/home/ana")
+    assert m.get_cloned("XDG_DOWNLOAD_DIR") == .Some("/home/ana/Descargas")
+    // Apunta a la propia carpeta personal: es que no hay escritorio.
+    assert m.get_cloned("XDG_DESKTOP_DIR") is .None
+    assert m.get_cloned("XDG_MUSIC_DIR") == .Some("/datos/Música")
+    assert linaje.es_conocida("/home/ana/Descargas") && linaje.es_conocida("/Users/ana/Downloads") && linaje.es_conocida("C:/Users/ana/OneDrive/Documentos")
+    assert !linaje.es_conocida("/home/ana/Proyectos/web/Descargas") && !linaje.es_conocida("/home/ana/web")
+    // La misma carpeta en Descargas y en Documentos es una copia; Descargas entera no es copia de Documentos.
+    assert linaje.raices_de("/home/ana/Descargas/web/src/a.js", "/home/ana/Documentos/web/src/a.js") == .Some(("/home/ana/Descargas/web", "/home/ana/Documentos/web"))
+    assert linaje.raices_de("/home/ana/Descargas/a.pdf", "/home/ana/Documentos/a.pdf") is .None
+}
+
+test "los nombres más cortos que distinguen" {
+    assert linaje.nombres_unicos(["/a/web", "/b/web", "/b/otra"]) == ["a/web", "b/web", "otra"]
+    assert linaje.nombres_unicos(["/a/x/web", "/b/x/web"]) == ["a/x/web", "b/x/web"]
+    assert linaje.nombres_unicos(["/web"]) == ["web"]
+}
+
+test "papelera y registro" {
+    assert linaje.para_trashinfo("/home/ana/año 1%.txt") == "/home/ana/a%C3%B1o%201%25.txt"
+    assert linaje.con_numero("a.b.txt", 2) == "a.b (2).txt" && linaje.con_numero(".bashrc", 2) == ".bashrc (2)" && linaje.con_numero("LEEME", 3) == "LEEME (3)"
+    let l = "{\"tanda\":1,\"que\":\"orden\",\"de\":\"/a\",\"a\":\"/b\"}\n{\"tanda\":2,\"que\":\"papelera\",\"de\":\"/c\",\"a\":\"/d\"}\n"
+    assert linaje.ultima_tanda(linaje.leer_movimientos(l))[0].tanda == 2
+    // Ya deshecha la 2, sigue la 1. Un renglón cortado a la mitad no molesta.
+    let m = linaje.leer_movimientos("$l{\"tanda\":2,\"que\":\"deshecho\",\"de\":\"\",\"a\":\"\"}\n{\"tanda\":3,\"qu")
+    assert m.len() == 3 && linaje.ultima_tanda(m)[0].tanda == 1
+    // Lo que al final no se movió no cuenta, y lo que se anotó dos veces vale como quedó la última.
+    let n = linaje.leer_movimientos("$l{\"tanda\":2,\"que\":\"anulado\",\"de\":\"/c\",\"a\":\"/d\"}\n")
+    assert linaje.ultima_tanda(n).len() == 1 && linaje.ultima_tanda(n)[0].tanda == 1
+    let o = linaje.ultima_tanda(linaje.leer_movimientos("$l{\"tanda\":2,\"que\":\"papelera\",\"de\":\"/c\",\"a\":\"/otro\"}\n"))
+    assert o.len() == 1 && o[0].a == "/otro"
+}
+
+test "las reglas de Windows y de Mac se cumplen en cualquier sistema" {
+    assert linaje.madre_de("C:/algo") == "C:/" && linaje.madre_de("C:/") == "" && linaje.madre_de("C:/a/b") == "C:/a" && linaje.madre_de("/a") == "/"
+    assert linaje.pegar("C:/", "a") == "C:/a" && linaje.pegar("/", "a") == "/a" && linaje.pegar("/a", "b") == "/a/b" && linaje.pegar("/a", "") == "/a"
+    assert linaje.es_conocida("C:/Users/ana/OneDrive - Colegio/Documentos")
+    // Adentro de la fototeca de una Mac hay miles de fotos repetidas a propósito.
+    assert linaje.es_paquete("Fototeca.photoslibrary") && linaje.es_paquete("Mi video.fcpbundle") && !linaje.es_paquete("fotos") && !linaje.es_paquete(".key")
+    // En D:, una carpeta y su copia se comparan; C:/Users nunca es copia de nada.
+    assert linaje.raices_de("D:/Fotos/a/1.jpg", "D:/Fotos copia/a/1.jpg") == .Some(("D:/Fotos", "D:/Fotos copia"))
+    assert linaje.raices_de("C:/Users/a.jpg", "D:/cosas/a.jpg") is .None
+    // El acento aparte, como lo guardan algunas Mac.
+    assert linaje.sin_acentos("Ima\u{301}genes") == "imagenes" && linaje.sin_acentos("AN\u{303}O") == "ano"
+}
+
+test "las fichas de la papelera de Windows" {
+    // Versión 2: ocho bytes de versión, ocho de tamaño, ocho de fecha, cuatro de largo y la ruta en UTF-16.
+    let d: Vec<u8> = Vec.filled(28, 0u8)
+    d[0] = 2
+    // Una eñe es F1 00; lo demás, su letra y un cero.
+    for b in std.bytes.of_str("C:\\#\\a.txt") {
+        d.push(if b == 35 { 241 } else { b })
+        d.push(0)
+    }
+    d.push(0)
+    d.push(0)
+    assert sistema.origen_de_ficha(d.view_of()) == "C:/ñ/a.txt"
+    assert sistema.origen_de_ficha([0u8; 40][..]) == "" && sistema.origen_de_ficha([2u8; 3][..]) == ""
+    assert sistema.dato_de_ficha("C:/$$Recycle.Bin/S-1/$$IABC.txt") == "C:/$$Recycle.Bin/S-1/$$RABC.txt"
+    assert sistema.ficha_de_dato("C:/$$Recycle.Bin/S-1/$$RABC") == "C:/$$Recycle.Bin/S-1/$$IABC" && sistema.ficha_de_dato("C:/a/otra.txt") == ""
+}

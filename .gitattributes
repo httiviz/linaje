@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.woff2 binary
+*.png binary
+*.pdf binary
+ingles/** linguist-generated=true
+/plantilla.blood linguist-generated=true

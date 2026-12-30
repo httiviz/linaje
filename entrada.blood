@@ -1,0 +1,87 @@
+namespace linaje
+
+// Linaje habla dos idiomas. `linaje` es el programa en español; `linaje_en`, el mismo en inglés, lo arma
+// herramientas/generar.py con las traducciones de idiomas/ingles.txt.
+
+fn archivo_de_idioma() -> str needs { std.sys.Env } { "${carpeta_de_registro()}/idioma" }
+
+/// El último que se eligió; si no, el del sistema. Quien no lo tiene en español lo ve en inglés.
+fn va_en_ingles() -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let elegido: str = (std.sys.Fs.read_text(archivo_de_idioma()) catch { _ => "" }).trim().clone()
+    if elegido == "en" || elegido == "es" { return elegido == "en" }
+    for v in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        let x: str = std.text.lower(std.sys.Env.var(v) ?? "")
+        if x != "" && x != "c" && !x.starts_with("c.") && x != "posix" { return !x.starts_with("es") }
+    }
+    // Windows no usa esas variables, y en Mac pueden faltar.
+    let respuesta: str = match std.os.target() {
+        .Windows => lo_que_dice("${carpeta_de_windows()}/System32/reg.exe", ["query", "HKCU\\Control Panel\\International", "/v", "LocaleName"]),
+        .MacOs => lo_que_dice("/usr/bin/defaults", ["read", "-g", "AppleLocale"]),
+        _ => "",
+    }
+    let r: str = std.text.lower(respuesta)
+    !(r.contains(" es-") || r.contains("\tes-") || r.starts_with("es"))
+}
+
+fn lo_que_dice(programa: str, args: Vec<str>) -> str needs { std.sys.Process } {
+    let c: std.sys.Command = std.sys.command(programa)
+    for a in args { c.args.push(a.clone()) }
+    c.timeout_ns = 3000000000
+    let s = std.sys.Process.run_status(c) catch { std.sys.IoError { .. } => { return "" } }
+    s.stdout.clone()
+}
+
+fn recordar_idioma(ingles: bool) needs { std.sys.Env, std.sys.Fs } {
+    // Si no se puede guardar, la próxima vez arranca en el idioma del sistema y nada más.
+    try {
+        crear_privada(carpeta_de_registro())?
+        std.sys.Fs.write(archivo_de_idioma(), std.bytes.of_str(if ingles { "en\n" } else { "es\n" }))?
+    } catch { std.sys.IoError { .. } => () }
+}
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let args: Vec<str> = []
+    let ingles: Option<bool> = .None
+    let pedidos: Vec<str> = std.os.args()
+    let i: u64 = 0
+    while i < pedidos.len() {
+        let a: str = pedidos[i].clone()
+        i = i + 1
+        // Después de `--` todo es un nombre de archivo.
+        if a == "--" {
+            args.push(a)
+            while i < pedidos.len() {
+                args.push(pedidos[i].clone())
+                i = i + 1
+            }
+            break
+        }
+        if a != "--idioma" && a != "--lang" {
+            args.push(a)
+            continue
+        }
+        let cual: str = if i < pedidos.len() { std.text.lower(pedidos[i]) } else { "" }
+        i = i + 1
+        if !cual.starts_with("es") && !cual.starts_with("en") {
+            std.sys.Stdio.eprintln("--idioma es | --lang en")
+            return 2
+        }
+        ingles = .Some(cual.starts_with("en"))
+    }
+    if ingles is .Some(x) { recordar_idioma(x) }
+    let en: bool = ingles ?? va_en_ingles()
+    let r: u8 = 0
+    provide { sistema.Nativo, sistema.Disco, std.tasks.PoolTasks, linaje.Avance.Renglon, linaje_en.Avance.Renglon } {
+        r = if en { linaje_en.correr(args)? } else { correr(args)? }
+    }
+    if r != ABRIR_PANTALLA { return r }
+    provide { sistema.Nativo, sistema.Disco, std.tasks.PoolTasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys } {
+        while true {
+            r = if en { linaje_en.abrir_pantalla() } else { abrir_pantalla() }
+            if r != OTRO_IDIOMA { return r }
+            en = !en
+            recordar_idioma(en)
+        }
+    }
+    r
+}

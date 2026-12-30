@@ -1,0 +1,138 @@
+namespace linaje
+
+/// Lo que el árbol necesita saber de cada par.
+@derive(Copy)
+pub struct Vinculo {
+    pub a: u64,
+    pub b: u64,
+    pub orden: Orden,
+    pub distancia: u64,
+    pub seguro: bool,
+    /// Último momento en que se sabe que eran una sola.
+    pub juntas: Option<i64>,
+}
+
+/// Un punto del árbol: un estado por el que pasaron los archivos.
+pub struct Rama {
+    /// Las copias que están en ese estado. Vacío si es un antepasado del que no quedó copia.
+    pub copias: Vec<u64>,
+    pub padre: Option<u64>,
+    pub fecha: Option<i64>,
+    /// `false` si el lugar que ocupa se apoya en indicios.
+    pub seguro: bool,
+}
+
+pub struct Arbol {
+    pub ramas: Vec<Rama>,
+    /// Ramas emparentadas de las que no se sabe cuál vino primero.
+    pub dudas: Vec<(u64, u64)>,
+}
+
+fn vinculo(v: [Vinculo], x: u64, y: u64) -> Option<Vinculo> {
+    for l in v { if (l.a == x && l.b == y) || (l.a == y && l.b == x) { return .Some(l) } }
+    .None
+}
+
+/// ¿`x` es un estado anterior de `y`?
+fn es_anterior(l: Vinculo, x: u64) -> bool { (l.orden == .ViejaA && l.a == x) || (l.orden == .ViejaB && l.b == x) }
+
+fn raiz_de(ramas: Vec<Rama>, desde: u64) -> u64 {
+    let r: u64 = desde
+    while ramas[r].padre is .Some(p) { r = p }
+    r
+}
+
+pub fn armar_arbol(n: u64, v: [Vinculo], vidas: Vec<Option<i64>>) -> Arbol {
+    let ramas: Vec<Rama> = []
+    let rama_de: Vec<u64> = Vec.filled(n, 0)
+    // Las idénticas van juntas.
+    for x in 0..n {
+        let puesta: bool = false
+        for y in 0..x {
+            if vinculo(v, x, y) is .Some(l) && l.orden == .Iguales {
+                rama_de[x] = rama_de[y]
+                ramas[rama_de[x]].copias.push(x)
+                puesta = true
+                break
+            }
+        }
+        if !puesta {
+            rama_de[x] = ramas.len()
+            ramas.push(Rama { copias: [x], padre: .None, fecha: vidas[x], seguro: true })
+        }
+    }
+    let reales: u64 = ramas.len()
+    // Cada una cuelga de la más parecida entre las que son anteriores.
+    for r in 0..reales {
+        let x: u64 = ramas[r].copias[0]
+        let mejor: Option<Vinculo> = .None
+        for s in 0..reales {
+            if s == r { continue }
+            let .Some(l) = vinculo(v, x, ramas[s].copias[0]) else { continue }
+            if !es_anterior(l, ramas[s].copias[0]) || raiz_de(ramas, s) == r { continue }
+            let gana: bool = if mejor is .Some(m) { l.distancia < m.distancia } else { true }
+            if gana {
+                mejor = .Some(l)
+                ramas[r].padre = .Some(s)
+                ramas[r].seguro = l.seguro
+            }
+            // Mientras se elige, la rama no puede ser su propia antepasada.
+            if raiz_sin_vuelta(ramas, r) is .None { ramas[r].padre = .None }
+        }
+    }
+    // Las que cambiaron cada una por su lado salieron de un estado del que no quedó copia.
+    while true {
+        let par: Option<(u64, u64, u64, Option<i64>, bool)> = .None
+        for l in v {
+            if l.orden != .Separadas { continue }
+            let x: u64 = raiz_de(ramas, rama_de[l.a])
+            let y: u64 = raiz_de(ramas, rama_de[l.b])
+            if x == y { continue }
+            let gana: bool = if par is .Some(p) { l.distancia < p.2 } else { true }
+            if gana { par = .Some((x, y, l.distancia, l.juntas, l.seguro)) }
+        }
+        let .Some((x, y, _, juntas, seguro)) = par else { break }
+        let nueva: u64 = ramas.len()
+        // El antepasado no puede ser posterior a lo último que se sabe de sus descendientes.
+        let cuando: Option<i64> = juntas
+        for h in [x, y] { if cuando is .Some(j) && ramas[h].fecha is .Some(t) && t < j { cuando = .Some(t) } }
+        ramas.push(Rama { copias: [], padre: .None, fecha: cuando, seguro })
+        ramas[x].padre = .Some(nueva)
+        ramas[y].padre = .Some(nueva)
+    }
+    let dudas: Vec<(u64, u64)> = []
+    for l in v {
+        if l.orden != .NoSe { continue }
+        let x: u64 = raiz_de(ramas, rama_de[l.a])
+        let y: u64 = raiz_de(ramas, rama_de[l.b])
+        if x != y && !dudas.contains((x, y)) && !dudas.contains((y, x)) { dudas.push((x, y)) }
+    }
+    Arbol { ramas, dudas }
+}
+
+/// La raíz, o `.None` si subiendo se vuelve a pasar por el mismo lugar.
+fn raiz_sin_vuelta(ramas: Vec<Rama>, desde: u64) -> Option<u64> {
+    let r: u64 = desde
+    for _ in 0..=ramas.len() {
+        let .Some(p) = ramas[r].padre else { return .Some(r) }
+        r = p
+    }
+    .None
+}
+
+/// Hasta cuándo se sabe que dos copias eran una sola.
+pub fn Familia.separacion(f: Familia, p: Par) -> Option<i64> {
+    let d: Option<i64> = p.desde
+    for c in [p.a, p.b] { if !f.copias[c].fechas_sirven { d = .Some(std.num.max(d ?? 0, f.copias[c].sello)) } }
+    // Si algo ya había cambiado antes, la cuenta no cierra y es mejor no decir nada.
+    if d is .Some(x) && p.hasta is .Some(h) && x > h { return .Some(h) }
+    d
+}
+
+pub fn Familia.arbol(f: Familia) -> Arbol {
+    let v: Vec<Vinculo> = []
+    for p in f.pares {
+        v.push(Vinculo { a: p.a, b: p.b, orden: p.orden, distancia: p.distancia, seguro: p.seguro, juntas: f.separacion(p) })
+    }
+    armar_arbol(f.copias.len(), v.view_of(), [c.vida_o_sello() for c in f.copias])
+}

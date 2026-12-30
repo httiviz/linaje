@@ -1,0 +1,29 @@
+/// Una prueba de ADN para tus archivos: qué copia salió de cuál y qué se pierde al borrar cada una.
+Package {
+    name: "linaje"
+    version: "0.3.0"
+    entry: "linaje.main"
+    toolchain: "0.0.26"
+    ffi: Ffi {
+        symbols: [
+            "GetFileAttributesW", "lstrcpynW", "GetVolumePathNameW", "GetVolumeNameForVolumeMountPointW", "GetDriveTypeW",
+            "GetDiskFreeSpaceExW", "RegGetValueW", "SHFileOperationW", "lstat",
+        ]
+        windows: Link { libs: ["shell32", "advapi32"] }
+    }
+    caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "git", source: .Blood, caps: [.Env, .Fs] }
+        Dep { name: "image", source: .Blood, caps: [] }
+        Dep { name: "zip", source: .Blood, caps: [] }
+        Dep { name: "xml", source: .Blood, caps: [] }
+        Dep { name: "pdf", source: .Blood, caps: [] }
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood, caps: [] }
+        Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }
+    ]
+    grants: [
+        Grant { via: ["git", "walk"], caps: [.Env, .Fs], allow_ffi: true }
+        Grant { via: ["git", "diff"], allow_ffi: true, allow_callbacks: ["blood_diff_abi_version", "blood_diff_lines", "blood_diff_patch", "blood_diff_unified", "blood_differ_free", "blood_differ_lines", "blood_differ_new", "blood_differ_unified", "blood_edit_find", "blood_edit_replace"] }
+    ]
+}

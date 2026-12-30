@@ -1,0 +1,414 @@
+// Generado por herramientas/generar.py a partir de ../buscar.blood. No editar acá.
+namespace linaje_en
+
+/// Extensiones de lo que la gente guarda suelto y repite: "final", "final2", "final de verdad".
+const PERSONALES: [str; 20] = [
+    "doc", "docx", "odt", "rtf", "txt", "md", "pdf", "xls", "xlsx", "ods", "csv", "ppt", "pptx", "odp",
+    "jpg", "jpeg", "png", "webp", "heic", "gif",
+]
+/// Palabras que la gente agrega al nombre de una copia.
+const RELLENO: [str; 22] = [
+    "final", "finales", "copia", "copy", "copias", "backup", "respaldo", "nuevo", "nueva", "new", "old", "viejo", "vieja",
+    "version", "ver", "definitivo", "definitiva", "ultimo", "ultima", "de", "corregido", "listo",
+]
+
+/// Desde acá un archivo se mira primero por partes, para no leer entero lo que ya se sabe distinto.
+const GRANDE: u64 = 1048576
+/// Un archivo cualquiera repetido molesta recién desde este tamaño.
+const VALE_LA_PENA: u64 = 102400
+
+/// Un grupo de carpetas o de archivos que parecen copias entre sí.
+pub struct Grupo {
+    pub rutas: Vec<str>,
+    pub clase: Clase,
+    /// Son archivos idénticos, leídos enteros: esta es su identidad.
+    pub igual: Option<git.Oid> = .None,
+}
+
+pub struct Hallazgos {
+    pub grupos: Vec<Grupo>,
+    pub mirados: u64,
+    pub ilegibles: u64,
+    /// Carpetas copiadas enteras que no se muestran porque se pidió otra cosa.
+    pub aparte: u64,
+}
+
+struct Candidato { completa: str, peso: u64 }
+
+fn leer_candidato(c: Candidato) -> Option<git.Oid> needs { std.sys.Fs } {
+    let l = identidad(c.completa, c.peso) catch { std.sys.IoError { .. } => { return .None } }
+    l.id
+}
+
+/// La identidad de los chicos y un vistazo a los grandes.
+fn ojear(c: Candidato) -> Option<git.Oid> needs { std.sys.Fs } {
+    if c.peso <= GRANDE { return leer_candidato(c) }
+    let v: git.Oid = vistazo_de(c.completa, c.peso) catch { std.sys.IoError { .. } => { return .None } }
+    .Some(v)
+}
+
+/// Ojea todos de a tandas, contando el avance. Si se corta, lo que falta queda sin identidad.
+fn ojear_todos(cand: Vec<Candidato>) -> Vec<Option<git.Oid>> needs { std.sys.Fs, std.tasks.Tasks, linaje_en.Avance } {
+    let r: Vec<Option<git.Oid>> = []
+    while r.len() < cand.len() && !linaje_en.Avance.cortado() {
+        linaje_en.Avance.decir("Looking for twins", r.len(), cand.len())
+        let hasta: u64 = std.num.min(r.len() + 1024, cand.len())
+        let t: Vec<Option<git.Oid>> = std.tasks.par_map_dynamic(cand.view_of()[r.len()..hasta], 8) { c => ojear(c) }
+        r.append_move(move t)
+    }
+    while r.len() < cand.len() { r.push(.None) }
+    r
+}
+
+/// Las dos carpetas que habría que comparar para que estos dos archivos queden en el mismo lugar.
+/// `/a/web/src/x` y `/b/web2/src/x` dan `/a/web` y `/b/web2`.
+pub fn raices_de(p: str, q: str) -> Option<(str, str)> {
+    let a: Vec<str> = p.split("/")
+    let b: Vec<str> = q.split("/")
+    let k: u64 = 0
+    while k < a.len() && k < b.len() && a[a.len() - 1 - k] == b[b.len() - 1 - k] { k = k + 1 }
+    // Una carpeta no se compara con otra que la contiene: se achica lo común hasta que queden separadas.
+    while k > 0 {
+        let ra: str = std.text.join(a.slice(0, a.len() - k), "/")
+        let rb: str = std.text.join(b.slice(0, b.len() - k), "/")
+        // Descargas o Documentos enteras no son copia de nada: la copiada es la carpeta que está adentro.
+        let principal: bool = es_conocida(ra) || es_conocida(rb) || es_personal(ra) || es_personal(rb)
+        if ra != "" && rb != "" && ra != rb && !principal && !ra.starts_with("${rb}/") && !rb.starts_with("${ra}/") { return .Some((ra, rb)) }
+        k = k - 1
+    }
+    .None
+}
+
+fn adentro(ruta: str, carpeta: str) -> bool { ruta == carpeta || ruta.starts_with("${carpeta}/") }
+
+/// "Informe FINAL v2 (1).docx" -> "informe".
+pub fn nombre_pelado(archivo: str) -> str {
+    let s: str = std.text.lower(archivo)
+    let punto: u64 = s.rfind(".") ?? s.len()
+    let sin: str = if punto == 0 { s.clone() } else { s[0..punto].clone() }
+    let partido: str = ""
+    let antes: u8 = 0
+    for i in 0..sin.len() {
+        let b: u8 = sin.byte(i)
+        let letra: bool = b >= 128 || std.text.is_ascii_alpha(b)
+        // Los números, los signos y el paso de letra a número separan palabras.
+        if letra { partido.push(sin_corte(sin, i)) } else if antes != 32 { partido.push(" ") }
+        antes = if letra { b } else { 32 }
+    }
+    let r: Vec<str> = []
+    for w in partido.split_whitespace() {
+        if esta(RELLENO[..], w) || w == "v" || w == "r" { continue }
+        r.push(w.clone())
+    }
+    std.text.join(r, " ")
+}
+
+/// El carácter que empieza en `i`, o nada si `i` cae en el medio de uno.
+fn sin_corte(s: str, i: u64) -> str {
+    if !s.is_char_boundary(i) { return "" }
+    let j: u64 = i + 1
+    while j < s.len() && !s.is_char_boundary(j) { j = j + 1 }
+    s[i..j].clone()
+}
+
+struct Uniones { padre: Vec<u64> }
+
+fn Uniones.raiz(u: Uniones, x: u64) -> u64 {
+    let r: u64 = x
+    while u.padre[r] != r { r = u.padre[r] }
+    r
+}
+
+fn Uniones.juntar(mut u: Uniones, x: u64, y: u64) {
+    let a: u64 = u.raiz(x)
+    let b: u64 = u.raiz(y)
+    if a != b { u.padre[std.num.max(a, b)] = std.num.min(a, b) }
+}
+
+/// Los conjuntos de dos o más, cada uno con los números de sus miembros.
+fn grupos_de(u: Uniones) -> Vec<Vec<u64>> {
+    let m: Map<u64, Vec<u64>> = Map.new()
+    for i in 0..u.padre.len() { m.push_entry(u.raiz(i), i) }
+    let r: Vec<Vec<u64>> = []
+    for v in m.values_view() { if v.len() > 1 { r.push(v.clone()) } }
+    r
+}
+
+/// Las carpetas que son una unidad: proyectos y programas instalados. Lo que tienen adentro se repite a propósito.
+fn unidades_de(r: Recorrido, programas: Vec<str>, raiz: str) -> Set<str> {
+    let s: Set<str> = Set.new()
+    for a in r.hallados {
+        let nombre: str = std.path.file_name(a.completa) ?? ""
+        if !esta(PROYECTOS[..], nombre) && !esta(DUENOS[..], nombre) { continue }
+        let p: str = std.path.parent(a.completa) ?? ""
+        if !es_conocida(p) && !es_personal(p) { s.insert(p) }
+    }
+    for g in r.gits {
+        let p: str = pegar(raiz, g)
+        if !es_conocida(p) && !es_personal(p) { s.insert(p) }
+    }
+    for p in programas { if !es_conocida(p) && !es_personal(p) { s.insert(p.clone()) } }
+    s
+}
+
+/// Busca en una carpeta grande lo que está repetido: carpetas enteras, documentos y fotos aunque tengan otro nombre,
+/// y cualquier otro archivo que esté dos veces.
+pub fn buscar_copias(raiz: str, que: Clase) -> Hallazgos needs { std.sys.Fs, std.tasks.Tasks, linaje_en.Avance } {
+    let (r, programas) = recorrer_grande(raiz)
+    let h = Hallazgos { grupos: [], mirados: r.hallados.len(), ilegibles: r.ilegibles.len(), aparte: 0 }
+    // Un archivo cuyo tamaño no se repite no puede tener un gemelo: no hace falta leerlo.
+    let tamanos: Map<u64, u64> = Map.new()
+    for a in r.hallados { if !a.enlace { let _ = tamanos.update_or_insert(a.peso, { => 1 }, { mut n => { n = n + 1 } }) } }
+    let cual: Vec<u64> = []
+    let cand: Vec<Candidato> = []
+    for i in 0..r.hallados.len() {
+        let a = r.hallados[i]
+        if a.enlace || a.generado || a.peso == 0 || (tamanos.get(a.peso) ?? 0) < 2 { continue }
+        cual.push(i)
+        cand.push(Candidato { completa: a.completa.clone(), peso: a.peso })
+    }
+    let ids: Vec<Option<git.Oid>> = ojear_todos(cand)
+    if linaje_en.Avance.cortado() { return h }
+    let gemelos: Map<git.Oid, Vec<u64>> = Map.new()
+    for i in 0..cand.len() { if ids[i] is .Some(id) { gemelos.push_entry(id, i) } }
+    let unidades: Set<str> = unidades_de(r, programas, raiz)
+    let carpetas: Vec<Vec<str>> = carpetas_copiadas(r, raiz, cand, gemelos, unidades)
+    if linaje_en.Avance.cortado() { return h }
+    // Lo que está suelto: ni adentro de una carpeta copiada entera ni de un proyecto o un programa.
+    let copiadas: Set<str> = Set.new()
+    for g in carpetas { for c in g { copiadas.insert(c.clone()) } }
+    let sueltos: Set<u64> = Set.new()
+    let discos: Set<u64> = Set.new()
+    for i in 0..r.hallados.len() {
+        let a = r.hallados[i]
+        if a.enlace || a.generado || a.peso == 0 { continue }
+        // Dos nombres del mismo archivo en el disco: borrar uno no libera nada.
+        if a.disco != 0 && !discos.insert(a.disco) { continue }
+        if !es_de_unidad(a.completa, raiz, unidades) && !es_de_unidad(a.completa, raiz, copiadas) { sueltos.insert(i) }
+    }
+    if que == .Todo || que == .Carpetas { for g in carpetas { h.grupos.push(Grupo { rutas: g.clone(), clase: .Carpetas }) } }
+    else { h.aparte = carpetas.len() }
+    if que == .Todo || que == .Documentos || que == .Fotos { buscar_sueltos(r.hallados, sueltos, tamanos, que, mut h) }
+    if que != .Carpetas { buscar_iguales(r.hallados, cual, cand, sueltos, gemelos, que, mut h) }
+    h
+}
+
+/// Cada par de gemelos vota por las dos carpetas que los explican.
+fn carpetas_copiadas(
+    r: Recorrido, raiz: str, cand: Vec<Candidato>, gemelos: Map<git.Oid, Vec<u64>>, unidades: Set<str>,
+) -> Vec<Vec<str>> {
+    let votos: Map<(str, str), u64> = Map.new()
+    for g in gemelos.values_view() {
+        // Lo que está repetido por todos lados (un ícono, una licencia) no dice nada.
+        if g.len() < 2 || g.len() > 12 { continue }
+        for i in 0..g.len() { for j in i + 1..g.len() {
+            let .Some((x, y)) = raices_de(cand[g[i]].completa, cand[g[j]].completa) else { continue }
+            let par: (str, str) = if x.cmp(y) == .Less { (x, y) } else { (y, x) }
+            let _ = votos.update_or_insert(par, { => 1 }, { mut n => { n = n + 1 } })
+        } }
+    }
+    let cuantos_hay: Map<str, u64> = Map.new()
+    for a in r.hallados {
+        if a.generado || a.peso == 0 { continue }
+        let p: str = std.path.parent(a.completa) ?? ""
+        while p.len() >= raiz.len() && p != "" {
+            let _ = cuantos_hay.update_or_insert(p.clone(), { => 1 }, { mut n => { n = n + 1 } })
+            let arriba: str = std.path.parent(p) ?? ""
+            if arriba == p { break }
+            p = arriba
+        }
+    }
+    let buenos: Vec<(str, str, u64)> = []
+    for i in 0..votos.len() {
+        let par = votos.keys_view()[i]
+        let n: u64 = votos.values_view()[i]
+        let chica: u64 = std.num.min(cuantos_hay.get_str(par.0) ?? 0, cuantos_hay.get_str(par.1) ?? 0)
+        if n < 3 || n * 5 < chica { continue }
+        if es_de_unidad(par.0, raiz, unidades) || es_de_unidad(par.1, raiz, unidades) { continue }
+        buenos.push((par.0.clone(), par.1.clone(), n))
+    }
+    buenos.sort_by { a, b => b.2.cmp(a.2) }
+    // Si dos carpetas son copias, sus subcarpetas también: alcanza con las de afuera.
+    let nombres: Vec<str> = []
+    let pares: Vec<(u64, u64)> = []
+    for k in 0..buenos.len() {
+        let b = buenos[k]
+        let cubierto: bool = false
+        for o in buenos {
+            if o.0 == b.0 && o.1 == b.1 { continue }
+            if (adentro(b.0, o.0) && adentro(b.1, o.1)) || (adentro(b.0, o.1) && adentro(b.1, o.0)) { cubierto = true }
+        }
+        if cubierto { continue }
+        pares.push((lugar_de(mut nombres, b.0), lugar_de(mut nombres, b.1)))
+    }
+    let u = Uniones { padre: [i for i in 0..nombres.len()] }
+    for p in pares { u.juntar(p.0, p.1) }
+    [sin_anidadas([nombres[i].clone() for i in g]) for g in grupos_de(u)]
+}
+
+fn lugar_de(mut nombres: Vec<str>, x: str) -> u64 {
+    for i in 0..nombres.len() { if nombres[i] == x { return i } }
+    nombres.push(x.clone())
+    nombres.len() - 1
+}
+
+/// Dentro de un grupo no puede quedar una carpeta metida en otra del mismo grupo.
+fn sin_anidadas(g: Vec<str>) -> Vec<str> {
+    let r: Vec<str> = []
+    for x in g {
+        let dentro: bool = false
+        for y in g { if x != y && adentro(x, y) { dentro = true } }
+        if !dentro { r.push(x.clone()) }
+    }
+    r.sort()
+    r
+}
+
+/// ¿Está adentro de una de estas carpetas? La carpeta donde se busca no cuenta.
+fn es_de_unidad(ruta: str, raiz: str, unidades: Set<str>) -> bool {
+    let p: str = std.path.parent(ruta) ?? ""
+    while p.len() > raiz.len() {
+        if unidades.contains_str(p) { return true }
+        p = std.path.parent(p) ?? ""
+    }
+    false
+}
+
+/// Archivos de cualquier clase que están dos veces, byte por byte.
+fn buscar_iguales(
+    hallados: Vec<Hallado>, cual: Vec<u64>, cand: Vec<Candidato>, sueltos: Set<u64>, gemelos: Map<git.Oid, Vec<u64>>,
+    que: Clase, mut h: Hallazgos,
+) needs { std.sys.Fs, std.tasks.Tasks, linaje_en.Avance } {
+    let ya: Set<str> = Set.new()
+    for g in h.grupos { if g.clase != .Carpetas { for r in g.rutas { ya.insert(r.clone()) } } }
+    let faltan: Vec<Candidato> = []
+    for g in gemelos.values_view() {
+        let buenos: Vec<u64> = []
+        for k in g {
+            let c = cand[k]
+            if c.peso < VALE_LA_PENA || !sueltos.contains(cual[k]) || ya.contains_str(c.completa) { continue }
+            if que != .Todo && clase_de_archivo(c.completa) != que { continue }
+            buenos.push(k)
+        }
+        if buenos.len() > 1 { for k in buenos { faltan.push(Candidato { completa: cand[k].completa.clone(), peso: cand[k].peso }) } }
+    }
+    // Los más grandes primero: son los que más tardan y los que más importan.
+    faltan.sort_by { a, b => b.peso.cmp(a.peso) }
+    let total: u64 = 0
+    for c in faltan { total = total + c.peso }
+    let leido: u64 = 0
+    let por_id: Map<git.Oid, Vec<str>> = Map.new()
+    let i: u64 = 0
+    while i < faltan.len() && !linaje_en.Avance.cortado() {
+        linaje_en.Avance.decir("Checking megabytes", leido / 1000000, total / 1000000)
+        let j: u64 = i
+        let tanda: u64 = 0
+        while j < faltan.len() && (j == i || (tanda < 1000000000 && j < i + 256)) {
+            tanda = tanda + faltan[j].peso
+            j = j + 1
+        }
+        let ids: Vec<Option<git.Oid>> = std.tasks.par_map_dynamic(faltan.view_of()[i..j], 1) { c => leer_candidato(c) }
+        for k in 0..ids.len() { if ids[k] is .Some(id) { por_id.push_entry(id, faltan[i + k].completa.clone()) } }
+        leido = leido + tanda
+        i = j
+    }
+    for k in 0..por_id.len() {
+        let rutas: Vec<str> = por_id.values_view()[k].clone()
+        if rutas.len() < 2 { continue }
+        rutas.sort()
+        let clase: Clase = clase_de_archivo(rutas[0])
+        h.grupos.push(Grupo { rutas, clase, igual: .Some(por_id.keys_view()[k]) })
+    }
+}
+
+/// Documentos y fotos repetidos, aunque se llamen distinto o hayan seguido cambiando.
+fn buscar_sueltos(hallados: Vec<Hallado>, sueltos: Set<u64>, tamanos: Map<u64, u64>, que: Clase, mut h: Hallazgos)
+    needs { std.sys.Fs, std.tasks.Tasks, linaje_en.Avance }
+{
+    let cand: Vec<Candidato> = []
+    for i in 0..hallados.len() {
+        let a = hallados[i]
+        if a.peso < 200 || !esta(PERSONALES[..], extension(a.completa)) || !sueltos.contains(i) { continue }
+        if que != .Todo && clase_de_archivo(a.completa) != que { continue }
+        cand.push(Candidato { completa: a.completa.clone(), peso: a.peso })
+    }
+    let ids: Vec<Option<git.Oid>> = []
+    let huellas: Vec<Huella> = []
+    while huellas.len() < cand.len() {
+        if linaje_en.Avance.cortado() { return }
+        linaje_en.Avance.decir("Reading documents and photos", huellas.len(), cand.len())
+        let desde: u64 = huellas.len()
+        let tanda: [Candidato] = cand.view_of()[desde..std.num.min(desde + 256, cand.len())]
+        let i: Vec<Option<git.Oid>> = std.tasks.par_map_dynamic(tanda, 8) { c =>
+            if (tamanos.get(c.peso) ?? 0) < 2 { Option.None } else { leer_candidato(c) }
+        }
+        let m: Vec<Huella> = std.tasks.par_map_dynamic(tanda, 2) { c => mirar(c.completa, c.peso, false) }
+        ids.append_move(move i)
+        huellas.append_move(move m)
+    }
+    let cuales: Vec<u64> = fotos_para_abrir(
+        [Pedido { id: git.Oid.zero(.Sha1), ruta: "", peso: cand[i].peso, copia: i, varias: false } for i in 0..cand.len()], huellas)
+    let k: u64 = 0
+    while k < cuales.len() {
+        if linaje_en.Avance.cortado() { return }
+        linaje_en.Avance.decir("Looking at photos", k, cuales.len())
+        let hasta: u64 = std.num.min(k + 64, cuales.len())
+        let t: Vec<Huella> = std.tasks.par_map_dynamic(cuales.view_of()[k..hasta], 1) { i => mirar(cand[i].completa, cand[i].peso, true) }
+        for x in 0..t.len() { huellas[cuales[k + x]] = t[x].clone() }
+        k = hasta
+    }
+    let u = Uniones { padre: [i for i in 0..cand.len()] }
+    let por_id: Map<git.Oid, u64> = Map.new()
+    let por_nombre: Map<str, Vec<u64>> = Map.new()
+    let por_marca: Map<u64, Vec<u64>> = Map.new()
+    let fotos: Vec<(u64, u32)> = []
+    for i in 0..cand.len() {
+        if ids[i] is .Some(id) {
+            if por_id.get_cloned(id) is .Some(j) { u.juntar(i, j) } else { por_id.insert(id, i) }
+        }
+        let pelado: str = nombre_pelado(std.path.file_name(cand[i].completa) ?? "")
+        if pelado.len() > 2 { por_nombre.push_entry(pelado, i) }
+        if huellas[i] is .Foto { foto } { fotos.push((i, foto.brillo)) }
+        else if marcas_de(huellas[i]) is .Some(m) { for x in m { por_marca.push_entry(x, i) } }
+    }
+    // Mismo nombre salvo "final", "copia" o números, y contenido que se parece.
+    for g in por_nombre.values_view() {
+        if g.len() > 200 { continue }
+        for i in 0..g.len() { for j in i + 1..g.len() {
+            if huellas[g[i]] is .Otra || huellas[g[j]] is .Otra { continue }
+            if parecido(huellas[g[i]], huellas[g[j]]).1 { u.juntar(g[i], g[j]) }
+        } }
+    }
+    // Otro nombre, pero mucho texto en común.
+    let comunes: Map<(u64, u64), u64> = Map.new()
+    for g in por_marca.values_view() {
+        if g.len() > 12 { continue }
+        for i in 0..g.len() { for j in i + 1..g.len() {
+            let _ = comunes.update_or_insert((g[i], g[j]), { => 1 }, { mut n => { n = n + 1 } })
+        } }
+    }
+    for k in 0..comunes.len() {
+        let (i, j) = comunes.keys_view()[k]
+        let mi: u64 = (marcas_de(huellas[i]) ?? []).len()
+        let mj: u64 = (marcas_de(huellas[j]) ?? []).len()
+        let n: u64 = comunes.values_view()[k]
+        if n >= 5 && n * 2 >= std.num.max(mi, mj) { u.juntar(i, j) }
+    }
+    // Fotos que se ven igual. Ordenadas por brillo, solo hace falta mirar las vecinas.
+    fotos.sort_by { a, b => a.1.cmp(b.1) }
+    for i in 0..fotos.len() {
+        let .Foto { foto: x } = huellas[fotos[i].0] else { continue }
+        let j: u64 = i + 1
+        while j < fotos.len() && fotos[j].1 - fotos[i].1 <= DIFERENCIA_DE_BRILLO {
+            if huellas[fotos[j].0] is .Foto { foto: y } && misma_foto(x, y) { u.juntar(fotos[i].0, fotos[j].0) }
+            j = j + 1
+        }
+    }
+    for g in grupos_de(u) {
+        let rutas: Vec<str> = [cand[i].completa.clone() for i in g]
+        let clase: Clase = clase_de_archivo(rutas[0])
+        let igual: Option<git.Oid> = ids[g[0]]
+        for i in g { if ids[i] != igual { igual = .None } }
+        h.grupos.push(Grupo { rutas, clase, igual })
+    }
+}

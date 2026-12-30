@@ -1,0 +1,95 @@
+// Generado por herramientas/generar.py a partir de ../historia.blood. No editar acá.
+namespace linaje_en
+
+/// Junta todo lo que se puede recuperar del git de una carpeta y de los que tenga adentro.
+pub fn leer_historia(base: str, gits: Vec<str>) -> Historia needs { std.sys.Fs } {
+    let h: Historia = Historia.vacia()
+    for g in gits {
+        let r: str = pegar(base, g)
+        h.hay = true
+        let cabeza: Option<git.Oid> = juntar(r, mut h) catch { _ => {
+            h.rota = true
+            continue
+        } }
+        if g == "" { h.cabeza = cabeza }
+    }
+    h
+}
+
+fn juntar(base: str, mut h: Historia) -> Option<git.Oid> needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    let repo: git.Repo = git.open(base)?
+    let store: git.object.Store = git.object.Store.open(repo)?
+    let cabeza: Option<git.Oid> = git.refs.resolve_head(repo)?
+    let faltan: Vec<git.Oid> = []
+    if cabeza is .Some(c) { faltan.push(c) }
+    for r in git.refs.list_refs(repo, "refs/")? {
+        let punta: git.Oid = git.refs.resolve_ref(repo, r.name) catch { _ => { continue } }
+        let (o, clase) = store.peel_non_tag(punta)?
+        if clase == .Commit { faltan.push(o) }
+    }
+    for o in puntas_sueltas(base) {
+        // Si git ya lo limpió, no hay nada que cuidar.
+        let c = store.peel_non_tag(o) catch { _ => { continue } }
+        if c.1 == .Commit { faltan.push(c.0) }
+    }
+    let arboles: Set<git.Oid> = Set.new()
+    while faltan.len() > 0 {
+        let o: git.Oid = faltan.pop() ?? break
+        if h.commits.contains(o) { continue }
+        let c = store.read_commit(o)?
+        h.commits.insert(o, Commit { fecha: c.committer.timestamp, resumen: c.summary.clone(), arbol: c.tree })
+        for p in c.parents { if !store.is_shallow(o) { faltan.push(p) } }
+        juntar_arbol(mut store, c.tree, mut arboles, mut h.contenidos)?
+    }
+    cabeza
+}
+
+/// Trabajo al que no se llega por ninguna rama: los guardados viejos de `git stash`, que solo figuran en su registro,
+/// y los commits de otra carpeta de trabajo (`git worktree`) que no están en ninguna rama.
+fn puntas_sueltas(base: str) -> Vec<git.Oid> needs { std.sys.Fs } {
+    let r: Vec<git.Oid> = []
+    let registro: str = std.sys.Fs.read_text("${base}/.git/logs/refs/stash") catch { _ => "" }
+    for l in std.text.lines(registro) {
+        // Cada renglón es "viejo nuevo quién cuándo qué".
+        let partes: Vec<str> = l.split(" ")
+        if partes.len() > 1 { r.push(git.Oid.parse(partes[1]) catch { _ => { continue } }) }
+    }
+    let otras = std.sys.Fs.list("${base}/.git/worktrees") catch { std.sys.IoError { .. } => [] }
+    for e in otras {
+        let cabeza: str = std.sys.Fs.read_text("${base}/.git/worktrees/${e.name}/HEAD") catch { _ => "" }
+        r.push(git.Oid.parse(cabeza.trim()) catch { _ => { continue } })
+    }
+    r
+}
+
+fn juntar_arbol(
+    mut store: git.object.Store, raiz: git.Oid, mut vistos: Set<git.Oid>, mut contenidos: Set<git.Oid>,
+) needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    let faltan: Vec<git.Oid> = [raiz]
+    while faltan.len() > 0 {
+        let o: git.Oid = faltan.pop() ?? break
+        if !vistos.insert(o) { continue }
+        let t = store.read_tree(o)?
+        for e in t.entries {
+            if e.is_dir() { faltan.push(e.oid) } else if !e.is_gitlink() { contenidos.insert(e.oid) }
+        }
+    }
+}
+
+/// Qué archivos había en un commit: ruta y contenido.
+pub fn foto_de(base: str, commit: git.Oid) -> Map<str, git.Oid> needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    let repo: git.Repo = git.open(base)?
+    let store: git.object.Store = git.object.Store.open(repo)?
+    let c = store.read_commit(commit)?
+    let foto: Map<str, git.Oid> = Map.new()
+    let faltan: Vec<(str, git.Oid)> = [("", c.tree)]
+    while faltan.len() > 0 {
+        let (rel, o) = faltan.pop() ?? break
+        let t = store.read_tree(o)?
+        for e in t.entries {
+            let ruta: str = pegar(rel, e.name)
+            if e.is_dir() { faltan.push((ruta, e.oid)) } else if !e.is_gitlink() { foto.insert(ruta, e.oid) }
+        }
+    }
+    foto
+}

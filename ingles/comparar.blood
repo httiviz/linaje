@@ -1,0 +1,490 @@
+// Generado por herramientas/generar.py a partir de ../comparar.blood. No editar acá.
+namespace linaje_en
+
+/// Cuál de dos estados vino primero. "Vieja" quiere decir que la otra siguió cambiando y esta no.
+@derive(Copy, Eq, Show)
+pub enum Orden { Iguales, ViejaA, ViejaB, Separadas, NoSe, Ajenas }
+
+@derive(Copy, Eq, Show)
+pub enum Quien { A, B, NoSe }
+
+@derive(Copy, Eq, Show)
+pub enum Prueba {
+    Git,
+    /// Lo que anotó adentro el programa que lo guardó, o el tamaño de una foto.
+    Ficha,
+    Fecha,
+    Contenido,
+    Ninguna,
+}
+
+/// Un archivo que está en las dos con distinto contenido.
+@derive(Copy)
+pub struct Cambio {
+    pub a: u64,
+    pub b: u64,
+    /// Cuál de las dos tiene la versión más nueva.
+    pub nueva: Quien,
+    pub prueba: Prueba,
+}
+
+/// La comparación de dos copias.
+pub struct Par {
+    pub a: u64,
+    pub b: u64,
+    pub iguales: u64,
+    /// Mismo contenido con otro nombre o en otra carpeta.
+    pub movidos: u64,
+    pub cambios: Vec<Cambio>,
+    pub solo_a: Vec<u64>,
+    pub solo_b: Vec<u64>,
+    pub orden: Orden,
+    /// `false` si el orden se apoya en indicios y no en pruebas.
+    pub seguro: bool,
+    /// Entre qué momentos se separaron, cuando se puede acotar.
+    pub desde: Option<i64>,
+    pub hasta: Option<i64>,
+    /// Cuánto difieren: archivos entre carpetas, renglones entre archivos sueltos.
+    pub distancia: u64,
+}
+
+/// Cuándo se escribió un contenido, mirando todas las copias que lo tienen: la fecha más vieja es la que cuenta.
+@derive(Copy)
+pub struct Nacido {
+    /// La fecha en que alguien lo guardó, si alguna copia la conservó.
+    pub escrito: Option<i64>,
+    /// A más tardar, ese día ya existía.
+    pub tope: i64,
+}
+
+pub fn fechar(copias: Vec<Copia>) -> Map<git.Oid, Nacido> {
+    let r: Map<git.Oid, Nacido> = Map.new()
+    for c in copias {
+        for a in c.archivos {
+            if a.enlace { continue }
+            let n: Nacido = r.get(a.id) ?? Nacido { escrito: .None, tope: a.fecha }
+            n.tope = std.num.min(n.tope, a.fecha)
+            if c.fecha_vale(a) { n.escrito = menor(n.escrito, a.fecha) }
+            r.insert(a.id, n)
+        }
+    }
+    r
+}
+
+/// Cuál se escribió después. Algunos pendrives guardan la hora de a dos segundos, así que menos que eso no cuenta.
+fn por_fechas(a: Nacido, b: Nacido) -> Quien {
+    if a.escrito is .Some(x) && b.escrito is .Some(y) {
+        return if x > y + 2 { .A } else if y > x + 2 { .B } else { .NoSe }
+    }
+    // De una sola se sabe cuándo se escribió. Si la otra ya existía antes de ese momento, es la vieja.
+    if a.escrito is .Some(x) && x > b.tope { return .A }
+    if b.escrito is .Some(y) && y > a.tope { return .B }
+    .NoSe
+}
+
+/// Una versión que quedó atrás, ¿es la de antes de separarse o alguien la siguió editando por su lado?
+@derive(Copy, Eq, Show)
+pub enum Aparte { No, Si, Quiza }
+
+/// Todo lo que se sabe de un grupo de copias.
+pub struct Familia {
+    pub copias: Vec<Copia>,
+    pub pares: Vec<Par>,
+    /// La huella de cada contenido que no es igual en todas.
+    pub huellas: Map<git.Oid, Huella>,
+    /// Dónde está cada contenido: copia y archivo.
+    pub donde: Map<git.Oid, Vec<(u64, u64)>>,
+    pub nacidos: Map<git.Oid, Nacido>,
+    /// Son archivos sueltos: cada "copia" tiene uno solo y se comparan aunque se llamen distinto.
+    pub sueltos: bool,
+}
+
+/// El archivo de la copia `y` que ocupa el mismo lugar.
+pub fn Familia.en_lugar(f: Familia, y: u64, ruta: str) -> Option<u64> {
+    if f.sueltos { .Some(0) } else { f.copias[y].buscar(ruta) }
+}
+
+pub fn Familia.par(f: Familia, x: u64, y: u64) -> Option<view Par> from { f } {
+    let a: u64 = std.num.min(x, y)
+    let b: u64 = std.num.max(x, y)
+    if a == b { return .None }
+    // Están en orden: (0,1), (0,2)... (1,2)...
+    .Some(f.pares[a * (2 * f.copias.len() - a - 1) / 2 + b - a - 1])
+}
+
+/// Visto desde `x`: ¿su versión de este cambio es la nueva?
+pub fn Par.nueva_es(p: Par, c: Cambio, x: u64) -> Option<bool> {
+    match c.nueva {
+        .A => .Some(p.a == x),
+        .B => .Some(p.b == x),
+        .NoSe => .None,
+    }
+}
+
+struct Pedido { id: git.Oid, ruta: str, peso: u64, copia: u64, varias: bool }
+
+pub fn armar_familia(move copias: Vec<Copia>) -> Familia needs { std.sys.Fs, std.tasks.Tasks } {
+    let donde = ubicar(copias)
+    let huellas = mirar_distintos(copias, donde)
+    let nacidos = fechar(copias)
+    let pares: Vec<Par> = []
+    for a in 0..copias.len() {
+        for b in a + 1..copias.len() { pares.push(comparar(copias, a, b, donde, huellas, nacidos)) }
+    }
+    Familia { copias, pares, huellas, donde, nacidos, sueltos: false }
+}
+
+pub fn ubicar(copias: Vec<Copia>) -> Map<git.Oid, Vec<(u64, u64)>> {
+    let donde: Map<git.Oid, Vec<(u64, u64)>> = Map.new()
+    for i in 0..copias.len() {
+        for j in 0..copias[i].archivos.len() { donde.push_entry(copias[i].archivos[j].id, (i, j)) }
+    }
+    donde
+}
+
+/// Mira por dentro solo lo que no está igual en todas las copias: lo demás ya se sabe que coincide.
+pub fn mirar_distintos(copias: Vec<Copia>, donde: Map<git.Oid, Vec<(u64, u64)>>) -> Map<git.Oid, Huella>
+    needs { std.sys.Fs, std.tasks.Tasks }
+{
+    let pedidos: Vec<Pedido> = []
+    for i in 0..donde.len() {
+        let lugares = donde.values_view()[i]
+        // Puede estar también en `dist`: hay que mirar uno que cuente.
+        let en: Set<u64> = Set.new()
+        let bueno: Option<(u64, u64)> = .None
+        for l in lugares {
+            en.insert(l.0)
+            let a = copias[l.0].archivos[l.1]
+            if bueno is .None && !a.enlace && !a.generado { bueno = .Some(l) }
+        }
+        let .Some((c, k)) = bueno else { continue }
+        let a = copias[c].archivos[k]
+        if en.len() == copias.len() { continue }
+        pedidos.push(Pedido { id: a.id, ruta: pegar(copias[c].base, a.ruta), peso: a.peso, copia: c, varias: en.len() > 1 })
+    }
+    let vistas: Vec<Huella> = std.tasks.par_map_dynamic(pedidos.view_of(), 2) { p => mirar(p.ruta, p.peso, false) }
+    abrir_fotos(pedidos, mut vistas)
+    let r: Map<git.Oid, Huella> = Map.new()
+    for i in 0..pedidos.len() { r.insert(pedidos[i].id, vistas[i].clone()) }
+    r
+}
+
+/// Las que están en varias copias se cuentan aparte: pueden ser pareja de cualquiera.
+fn sumar(mut m: Map<u64, u64>, p: Pedido, entra: bool) {
+    let k: u64 = if p.varias { 18446744073709551615 } else { p.copia }
+    let n: u64 = m.get(k) ?? 0
+    m.insert(k, if entra { n + 1 } else { n - 1 })
+}
+
+/// Abre de verdad solo las fotos que tienen, en otra copia, alguna de la misma proporción con la que compararse.
+fn abrir_fotos(pedidos: Vec<Pedido>, mut vistas: Vec<Huella>) needs { std.sys.Fs, std.tasks.Tasks } {
+    let cuales: Vec<u64> = fotos_para_abrir(pedidos, vistas)
+    let abiertas: Vec<Huella> = std.tasks.par_map_dynamic(cuales.view_of(), 1) { i => mirar(pedidos[i].ruta, pedidos[i].peso, true) }
+    for k in 0..cuales.len() { vistas[cuales[k]] = abiertas[k].clone() }
+}
+
+/// Las fotos que tienen otra de proporciones parecidas en otra copia: solo esas pueden ser la misma.
+fn fotos_para_abrir(pedidos: Vec<Pedido>, vistas: Vec<Huella>) -> Vec<u64> {
+    let fotos: Vec<(u64, u64)> = []
+    for i in 0..vistas.len() {
+        // Ancho sobre alto, en diezmilésimos: ordenadas así, las parecidas quedan juntas.
+        if vistas[i] is .Foto { foto } && foto.alto > 0 { fotos.push((foto.ancho.to_u64() * 10000 / foto.alto.to_u64(), i)) }
+    }
+    fotos.sort_by { a, b => a.0.cmp(b.0) }
+    let abrir: Set<u64> = Set.new()
+    let desde: u64 = 0
+    let hasta: u64 = 0
+    // Cuántas fotos de cada copia hay en la franja de proporciones parecidas, con dos índices que avanzan juntos.
+    let en_franja: Map<u64, u64> = Map.new()
+    for x in 0..fotos.len() {
+        while hasta < fotos.len() && fotos[hasta].0 * 50 <= fotos[x].0 * 51 + 100 {
+            sumar(mut en_franja, pedidos[fotos[hasta].1], true)
+            hasta = hasta + 1
+        }
+        while fotos[desde].0 * 51 + 100 < fotos[x].0 * 50 {
+            sumar(mut en_franja, pedidos[fotos[desde].1], false)
+            desde = desde + 1
+        }
+        let mia: Pedido = pedidos[fotos[x].1].clone()
+        let propias: u64 = if mia.varias { 1 } else { en_franja.get(mia.copia) ?? 0 }
+        if hasta - desde > propias { abrir.insert(fotos[x].1) }
+    }
+    abrir.items_view().to_vec()
+}
+
+/// El último commit que las dos comparten: lo que había ahí es de antes de separarse.
+fn tronco(a: Copia, b: Copia) -> Option<git.Oid> {
+    if !a.historia.hay || !b.historia.hay || a.historia.rota || b.historia.rota { return .None }
+    let mejor: Option<git.Oid> = .None
+    let fecha: i64 = 0
+    for i in 0..a.historia.commits.len() {
+        let o: git.Oid = a.historia.commits.keys_view()[i]
+        if !b.historia.commits.contains(o) { continue }
+        let f: i64 = a.historia.commits.values_view()[i].fecha
+        if mejor is .None || f > fecha {
+            mejor = .Some(o)
+            fecha = f
+        }
+    }
+    mejor
+}
+
+fn commits_propios(a: Copia, b: Copia) -> u64 {
+    let n: u64 = 0
+    for o in a.historia.commits.keys_view() { if !b.historia.commits.contains(o) { n = n + 1 } }
+    n
+}
+
+pub fn marcas_de(h: Huella) -> Option<Vec<u64>> {
+    match h {
+        .Texto { texto } => .Some(texto.marcas.clone()),
+        .Documento { texto, .. } => .Some(texto.marcas.clone()),
+        _ => .None,
+    }
+}
+
+/// Lo que el propio archivo cuenta de sí mismo.
+pub fn por_ficha(ha: Huella, hb: Huella) -> Quien {
+    if ha is .Documento { ficha: fa, .. } && hb is .Documento { ficha: fb, .. } {
+        if fa.de_exportar || fb.de_exportar { return .NoSe }
+        // Word anota cuántas veces se guardó y cuándo: dice más que la fecha del archivo.
+        if fa.modificado is .Some(x) && fb.modificado is .Some(y) && x != y { return if x > y { .A } else { .B } }
+        if fa.revision != fb.revision && fa.revision > 0 && fb.revision > 0 {
+            return if fa.revision > fb.revision { .A } else { .B }
+        }
+    }
+    if ha is .Foto { foto: x } && hb is .Foto { foto: y } {
+        if !misma_foto(x, y) { return .NoSe }
+        // Una foto achicada o sin datos de cámara salió de la otra: la copia es posterior.
+        let px: u64 = x.ancho.to_u64() * x.alto.to_u64()
+        let py: u64 = y.ancho.to_u64() * y.alto.to_u64()
+        if px != py { return if px < py { .A } else { .B } }
+        if x.camara != y.camara { return if y.camara { .A } else { .B } }
+    }
+    .NoSe
+}
+
+/// La versión que incluye todo lo de la otra y agrega algo suele ser la nueva.
+pub fn por_contenido(ha: Huella, hb: Huella) -> Quien {
+    if ausentes(ha, hb) is .Some(en_a) && ausentes(hb, ha) is .Some(en_b) {
+        if en_a == 0 && en_b > 0 { return .B }
+        if en_b == 0 && en_a > 0 { return .A }
+    }
+    .NoSe
+}
+
+/// Un PDF dice cuándo se exportó, y puede haberse exportado hoy de un Word viejo. Por eso su fecha solo sirve
+/// como tope: lo que dice ya estaba escrito ese día. `.None` si ninguno de los dos es un PDF sin origen conocido.
+fn por_exportado(ha: Huella, hb: Huella, fa: Option<i64>, fb: Option<i64>) -> Option<(Quien, Prueba)> {
+    let .Documento { ficha: ia, exportado: xa, .. } = ha else { return .None }
+    let .Documento { ficha: ib, exportado: xb, .. } = hb else { return .None }
+    // El mismo texto en Word y en PDF: el PDF salió del Word.
+    if xa != xb && dicen_lo_mismo(ha, hb) { return .Some((if xa { .A } else { .B }, .Contenido)) }
+    if !ia.de_exportar && !ib.de_exportar { return .None }
+    let q: Quien = por_contenido(ha, hb)
+    if q != .NoSe { return .Some((q, .Contenido)) }
+    let .Some(a) = (if ia.modificado is .Some(_) { ia.modificado } else { fa }) else { return .Some((.NoSe, .Ninguna)) }
+    let .Some(b) = (if ib.modificado is .Some(_) { ib.modificado } else { fb }) else { return .Some((.NoSe, .Ninguna)) }
+    // El que no es PDF y se escribió después de que se exportó el otro es más nuevo. Al revés no se sabe.
+    if ia.de_exportar && !ib.de_exportar { return .Some(if b > a + 2 { (.B, .Fecha) } else { (.NoSe, .Ninguna) }) }
+    if ib.de_exportar && !ia.de_exportar { return .Some(if a > b + 2 { (.A, .Fecha) } else { (.NoSe, .Ninguna) }) }
+    .Some(if a > b + 2 { (.A, .Fecha) } else if b > a + 2 { (.B, .Fecha) } else { (.NoSe, .Ninguna) })
+}
+
+pub fn decidir(
+    ca: Copia, cb: Copia, i: u64, j: u64, base: Map<str, git.Oid>, huellas: Map<git.Oid, Huella>,
+    nacidos: Map<git.Oid, Nacido>,
+) -> (Quien, Prueba) {
+    let a = ca.archivos[i]
+    let b = cb.archivos[j]
+    let a_en_b: bool = cb.historia.contenidos.contains(a.id)
+    let b_en_a: bool = ca.historia.contenidos.contains(b.id)
+    if a_en_b && !b_en_a { return (.B, .Git) }
+    if b_en_a && !a_en_b { return (.A, .Git) }
+    if base.get_view_str(a.ruta) is .Some(o) {
+        if o == a.id { return (.B, .Git) }
+        if o == b.id { return (.A, .Git) }
+    }
+    let na: Nacido = nacidos.get(a.id) ?? Nacido { escrito: .None, tope: a.fecha }
+    let nb: Nacido = nacidos.get(b.id) ?? Nacido { escrito: .None, tope: b.fecha }
+    let miradas: bool = huellas.contains(a.id) && huellas.contains(b.id)
+    if miradas && huellas.get_view(a.id) is .Some(ha) && huellas.get_view(b.id) is .Some(hb) {
+        if por_exportado(ha, hb, na.escrito, nb.escrito) is .Some(r) { return r }
+        let q: Quien = por_ficha(ha, hb)
+        if q != .NoSe { return (q, .Ficha) }
+    }
+    let f: Quien = por_fechas(na, nb)
+    if f != .NoSe { return (f, .Fecha) }
+    if huellas.get_view(a.id) is .Some(ha) && huellas.get_view(b.id) is .Some(hb) {
+        let q: Quien = por_contenido(ha, hb)
+        if q != .NoSe { return (q, .Contenido) }
+    }
+    (.NoSe, .Ninguna)
+}
+
+fn menor(x: Option<i64>, y: i64) -> Option<i64> { .Some(std.num.min(x ?? y, y)) }
+fn mayor(x: Option<i64>, y: i64) -> Option<i64> { .Some(std.num.max(x ?? y, y)) }
+
+/// Qué se sabe de los archivos que solo tiene una de las dos.
+@derive(Copy)
+struct Sueltos {
+    /// Se crearon después de separarse: cambio propio.
+    agregados: u64,
+    /// Git muestra que ya estaban antes: la otra los borró, y eso también es un cambio.
+    borrados: u64,
+    /// Por la fecha ya existían antes, pero alguien pudo traer después un archivo viejo.
+    quiza_borrados: u64,
+    dudosos: u64,
+}
+
+fn juzgar_sueltos(c: Copia, solo: Vec<u64>, otra: Copia, base: Map<str, git.Oid>, desde: Option<i64>, hasta: Option<i64>) -> Sueltos {
+    let s = Sueltos { agregados: 0, borrados: 0, quiza_borrados: 0, dudosos: 0 }
+    // La otra se copió de esta rama en un momento conocido: lo que se escribió después no pudo irse con ella.
+    // Si comparten fechas de ese momento es al revés, esta salió de la otra, y no prueba nada.
+    let del_mismo_momento: bool = !c.fechas_sirven && c.sello - otra.sello <= VENTANA_SELLO && otra.sello - c.sello <= VENTANA_SELLO
+    let copiada: Option<i64> = if otra.fechas_sirven || del_mismo_momento || (desde is .Some(d) && d >= otra.sello - VENTANA_SELLO) { .None } else { .Some(otra.sello) }
+    for i in solo {
+        let a = c.archivos[i]
+        // Está igual que antes de separarse: la otra lo borró. Si cambió, además hubo una edición y decide la fecha.
+        if base.get_view_str(a.ruta) is .Some(o) && o == a.id { s.borrados = s.borrados + 1 }
+        else if !c.fecha_vale(a) { s.dudosos = s.dudosos + 1 }
+        else if (hasta is .Some(h) && a.fecha > h) || (copiada is .Some(t) && a.fecha > t) { s.agregados = s.agregados + 1 }
+        else if desde is .Some(d) && a.fecha <= d { s.quiza_borrados = s.quiza_borrados + 1 }
+        else { s.dudosos = s.dudosos + 1 }
+    }
+    s
+}
+
+pub fn comparar(
+    copias: Vec<Copia>, ia: u64, ib: u64, donde: Map<git.Oid, Vec<(u64, u64)>>, huellas: Map<git.Oid, Huella>,
+    nacidos: Map<git.Oid, Nacido>,
+) -> Par needs { std.sys.Fs } {
+    let ca = copias[ia]
+    let cb = copias[ib]
+    let p = Par {
+        a: ia, b: ib, iguales: 0, movidos: 0, cambios: [], solo_a: [], solo_b: [], orden: .NoSe, seguro: false,
+        desde: .None, hasta: .None, distancia: 0,
+    }
+    let base: Map<str, git.Oid> = Map.new()
+    if tronco(ca, cb) is .Some(t) { base = foto_de(ca.base, t) catch { _ => Map.new() } }
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < ca.archivos.len() || j < cb.archivos.len() {
+        let orden: std.Ordering = if i == ca.archivos.len() { .Greater } else if j == cb.archivos.len() { .Less }
+            else { ca.archivos[i].ruta.cmp(cb.archivos[j].ruta) }
+        match orden {
+            .Less => {
+                if !ca.archivos[i].generado && ca.archivos[i].peso > 0 {
+                    if esta_en(donde, ca.archivos[i].id, ib) { p.movidos = p.movidos + 1 } else { p.solo_a.push(i) }
+                }
+                i = i + 1
+            },
+            .Greater => {
+                if !cb.archivos[j].generado && cb.archivos[j].peso > 0 {
+                    if !esta_en(donde, cb.archivos[j].id, ia) { p.solo_b.push(j) }
+                }
+                j = j + 1
+            },
+            .Equal => {
+                let a = ca.archivos[i]
+                let b = cb.archivos[j]
+                if !a.generado && !b.generado {
+                    if a.id == b.id {
+                        p.iguales = p.iguales + 1
+                        // El mismo contenido con la misma fecha: en ese momento todavía eran una sola.
+                        if a.fecha == b.fecha { p.desde = mayor(p.desde, a.fecha) }
+                    } else {
+                        let (nueva, prueba) = decidir(ca, cb, i, j, base, huellas, nacidos)
+                        p.cambios.push(Cambio { a: i, b: j, nueva, prueba })
+                        if nueva == .A && ca.fecha_vale(a) { p.hasta = menor(p.hasta, a.fecha) }
+                        if nueva == .B && cb.fecha_vale(b) { p.hasta = menor(p.hasta, b.fecha) }
+                    }
+                }
+                i = i + 1
+                j = j + 1
+            },
+        }
+    }
+    p.distancia = p.cambios.len() + p.solo_a.len() + p.solo_b.len()
+    ordenar_par(ca, cb, base, mut p)
+    p
+}
+
+fn esta_en(donde: Map<git.Oid, Vec<(u64, u64)>>, id: git.Oid, copia: u64) -> bool {
+    let .Some(l) = donde.get_view(id) else { return false }
+    for x in l { if x.0 == copia { return true } }
+    false
+}
+
+/// Todas las fechas de la lista son posteriores a lo último que se sabe de la otra copia.
+fn todo_despues(c: Copia, solo: Vec<u64>, otra: Copia) -> bool {
+    let .Some(v) = otra.vida_o_sello() else { return false }
+    for i in solo {
+        let a = c.archivos[i]
+        if !c.fecha_vale(a) || a.fecha <= v { return false }
+    }
+    solo.len() > 0
+}
+
+fn ordenar_par(ca: Copia, cb: Copia, base: Map<str, git.Oid>, mut p: Par) {
+    let comunes: u64 = p.iguales + p.movidos + p.cambios.len()
+    let chica: u64 = std.num.min(comunes + p.solo_a.len(), comunes + p.solo_b.len())
+    if comunes == 0 || comunes * 10 < chica {
+        p.orden = .Ajenas
+        return
+    }
+    let commits_a: u64 = if cb.historia.hay { commits_propios(ca, cb) } else { 0 }
+    let commits_b: u64 = if ca.historia.hay { commits_propios(cb, ca) } else { 0 }
+    if p.distancia == 0 && commits_a == 0 && commits_b == 0 {
+        p.orden = .Iguales
+        p.seguro = true
+        return
+    }
+    let nuevas_a: u64 = 0
+    let nuevas_b: u64 = 0
+    let dudas: u64 = 0
+    let flojas: u64 = 0
+    // Versiones viejas que en realidad son un cambio propio posterior a la separación.
+    let editadas_a: u64 = 0
+    let editadas_b: u64 = 0
+    // Versiones viejas que podrían serlo y no hay cómo saberlo.
+    let ocultas: u64 = 0
+    for c in p.cambios {
+        match c.nueva { .A => { nuevas_a = nuevas_a + 1 }, .B => { nuevas_b = nuevas_b + 1 }, .NoSe => { dudas = dudas + 1 } }
+        if c.prueba == .Contenido { flojas = flojas + 1 }
+        // La versión que perdió, ¿es la de antes de separarse o también se editó después?
+        // Si git ya la conocía, es la de antes. Si no, lo dice su fecha.
+        if c.prueba == .Git || c.nueva == .NoSe { continue }
+        let gano_a: bool = c.nueva == .A
+        let c_perdio = if gano_a { cb } else { ca }
+        let perdio = if gano_a { cb.archivos[c.b] } else { ca.archivos[c.a] }
+        if !c_perdio.fecha_vale(perdio) { ocultas = ocultas + 1 }
+        else if p.hasta is .Some(h) && perdio.fecha > h {
+            if gano_a { editadas_b = editadas_b + 1 } else { editadas_a = editadas_a + 1 }
+        } else if p.desde is .Some(d) && perdio.fecha <= d { }
+        else { ocultas = ocultas + 1 }
+    }
+    let sa = juzgar_sueltos(ca, p.solo_a, cb, base, p.desde, p.hasta)
+    let sb = juzgar_sueltos(cb, p.solo_b, ca, base, p.desde, p.hasta)
+    let propio_a: u64 = nuevas_a + editadas_a + sa.agregados + sb.borrados + commits_a
+    let propio_b: u64 = nuevas_b + editadas_b + sb.agregados + sa.borrados + commits_b
+    let firme: bool = dudas == 0 && flojas == 0 && ocultas == 0
+    if propio_a > 0 && propio_b > 0 {
+        p.orden = .Separadas
+        p.seguro = firme
+    } else if propio_b > 0 {
+        p.orden = .ViejaA
+        p.seguro = firme && sa.dudosos == 0 && sb.dudosos == 0 && sb.quiza_borrados == 0
+    } else if propio_a > 0 {
+        p.orden = .ViejaB
+        p.seguro = firme && sb.dudosos == 0 && sa.dudosos == 0 && sa.quiza_borrados == 0
+    } else if dudas > 0 {
+        p.orden = .NoSe
+    } else if todo_despues(cb, p.solo_b, ca) || (sa.quiza_borrados > 0 && sa.dudosos == 0 && p.solo_b.len() == 0) {
+        // Todo lo que solo tiene B es posterior, o lo único que pasó es que B borró cosas.
+        // Queda como probable: también podría ser que A tuviera esos archivos y los haya borrado.
+        p.orden = .ViejaA
+    } else if todo_despues(ca, p.solo_a, cb) || (sb.quiza_borrados > 0 && sb.dudosos == 0 && p.solo_a.len() == 0) {
+        p.orden = .ViejaB
+    }
+}

@@ -1,0 +1,283 @@
+namespace linaje.tests
+
+layer linaje.tests.EntornoDePrueba: std.sys.Env {
+    fn var(name: str) -> Option<str> { if name == "HOME" || name == "USERPROFILE" { .Some("/no/existe/ana") } else { .None } }
+    fn var_bytes(_name: str) -> Option<std.bytes.Bytes> { .None }
+    fn vars_bytes() -> Vec<std.sys.EnvEntryBytes> { [] }
+    fn arg(_i: u64) -> Option<str> { .None }
+    fn arg_bytes(_i: u64) -> Option<std.bytes.Bytes> { .None }
+    fn hostname() -> str fails { std.sys.IoError } { "" }
+}
+
+fn ficha(ruta: str, sobra: bool, luz: linaje.Luz, peso: u64) -> linaje.Ficha_de_copia {
+    linaje.Ficha_de_copia {
+        nombre: std.path.file_name(ruta) ?? ruta.clone(), ruta: ruta.clone(), peso, cuando: "sin fechas", luz,
+        nivel: if luz == .Roja { .Unica } else { .Libre }, titulo: "Podés borrarlo si te quedás con el otro", motivos: [], sobra,
+    }
+}
+
+fn caso(clase: linaje.Clase, copias: Vec<linaje.Ficha_de_copia>) -> linaje.Caso {
+    let libera: u64 = 0
+    for c in copias { if c.sobra { libera = libera + c.peso } }
+    linaje.Caso { clase, copias: copias.clone(), consejo: [], libera, libera_todo: libera, eran: copias.len(), datos: .None }
+}
+
+fn tecla(code: u32) -> terminal.Event { .Key { code, mods: 0, kind: terminal.KEY_PRESS } }
+
+fn escribir(mut s: linaje.Pantalla, texto: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    for i in 0..texto.len() { let _ = s.al_teclear(tecla(texto.byte(i).to_u32()), b"") }
+}
+
+fn con_resultados() -> linaje.Pantalla needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let s = linaje.Pantalla.nueva()
+    let _ = s.al_teclear(tecla(terminal.KEY_ENTER), b"")
+    let casos: Vec<linaje.Caso> = [
+        caso(.Documentos, [ficha("/x/a/informe.pdf", false, .Verde, 5000), ficha("/x/b/informe (1).pdf", true, .Verde, 5000)]),
+        caso(.Medios, [ficha("/x/a/clip.mp4", false, .Verde, 3000), ficha("/x/b/clip.mp4", true, .Verde, 3000), ficha("/x/c/clip.mp4", true, .Verde, 3000)]),
+        caso(.Carpetas, [ficha("/x/uno", false, .Roja, 900), ficha("/x/dos", false, .Roja, 800)]),
+    ]
+    let _ = s.al_llegar(.Revisado { numero: s.numero, mirados: 10, ilegibles: 0, casos })
+    s
+}
+
+fn ver(s: linaje.Pantalla, cols: u16, filas: u16) -> str {
+    let app = tui.TestApp.new<linaje.Novedad>(cols, filas)
+    let _ = app.draw { mut v => s.dibujar(mut v) }
+    app.text()
+}
+
+test "el inicio filtra mientras se escribe, con o sin acentos" {
+    provide { EntornoDePrueba, std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemProcess } {
+        let s = linaje.Pantalla.nueva()
+        let todas: u64 = s.opciones.len()
+        // De entrada, pocas opciones y dichas con palabras; las demás aparecen al entrar o al escribir.
+        assert todas <= 7 && ver(s, 100, 30).contains("Buscar lo que está repetido")
+        escribir(mut s, "musica")
+        assert s.opciones.len() > 0 && s.opciones.len() < todas
+        assert s.opciones[0].titulo == "Videos y música"
+        let _ = s.al_teclear(tecla(terminal.KEY_ESCAPE), b"")
+        assert s.consulta == "" && s.opciones.len() == todas
+        // Esc con la casilla vacía sale.
+        assert s.al_teclear(tecla(terminal.KEY_ESCAPE), b"") is .Quit
+        // Borrar un acento no parte el carácter al medio.
+        s.consulta = "mú"
+        let _ = s.al_teclear(tecla(terminal.KEY_BACKSPACE), b"")
+        assert s.consulta == "m"
+    }
+}
+
+test "lo que llega de un trabajo cortado no se muestra" {
+    provide { EntornoDePrueba, std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemProcess } {
+        let s = linaje.Pantalla.nueva()
+        let _ = s.al_teclear(tecla(terminal.KEY_ENTER), b"")
+        assert s.vista == .Trabajando && s.pendiente is .Some(.Revisar { .. })
+        let viejo: u64 = s.numero
+        let _ = s.al_teclear(tecla(terminal.KEY_ESCAPE), b"")
+        assert s.vista == .Inicio && s.numero != viejo
+        let _ = s.al_llegar(.Revisado { numero: viejo, mirados: 9, ilegibles: 0, casos: [] })
+        assert s.vista == .Inicio
+    }
+}
+
+fn bajar(mut s: linaje.Pantalla, veces: u64) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    for _ in 0..veces { let _ = s.al_teclear(tecla(terminal.KEY_DOWN), b"") }
+}
+
+fn enter(mut s: linaje.Pantalla) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } { let _ = s.al_teclear(tecla(terminal.KEY_ENTER), b"") }
+
+test "se limpia todo lo idéntico con flechas y enter, y por defecto la respuesta es no" {
+    provide { EntornoDePrueba, std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemProcess } {
+        let s = con_resultados()
+        s.pendiente = .None
+        let t: str = ver(s, 120, 30)
+        assert t.contains("3 cosas repetidas") && t.contains("Limpiar todo lo idéntico: 3 copias") && t.contains("clip.mp4")
+        enter(mut s)
+        assert s.cartel is .Some(_) && ver(s, 80, 24).contains("a la papelera?")
+        enter(mut s)
+        assert s.cartel is .None && s.pendiente is .None && s.vista == .Resultados && s.aviso == "No moví nada."
+        // Pasando a "Sí" van las tres que sobran, ninguna en rojo.
+        enter(mut s)
+        let _ = s.al_teclear(tecla(terminal.KEY_LEFT), b"")
+        enter(mut s)
+        let .Some(.Limpiar { lista }) = s.pendiente else { assert false }
+        assert lista.len() == 3 && linaje.peso_de(lista) == 11000
+        for x in lista { assert !x.ruta.starts_with("/x/uno") && !x.ruta.starts_with("/x/dos") }
+        let _ = s.al_llegar(.Limpiado { numero: s.numero, sacadas: [x.ruta.clone() for x in lista], liberado: 11000, avisos: [] })
+        // Queda solo el grupo de las dos distintas, ya sin botón.
+        assert s.casos.len() == 1 && s.botones() == 0 && s.grupo_elegido() == .Some(0) && s.aviso.contains("papelera")
+    }
+}
+
+test "adentro de un grupo las acciones están escritas y se destilda lo que se quiere guardar" {
+    provide { EntornoDePrueba, std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemProcess } {
+        let s = con_resultados()
+        s.pendiente = .None
+        bajar(mut s, 2)
+        enter(mut s)
+        assert s.vista == .Grupo && s.tildadas.len() == 2 && s.focos()[s.foco] == .Papelera
+        assert ver(s, 100, 30).contains("Mandar 2 copias a la papelera") && ver(s, 44, 16).contains("Volver")
+        // Para arriba están las copias: la que queda no se puede tildar.
+        let _ = s.al_teclear(tecla(terminal.KEY_UP), b"")
+        enter(mut s)
+        assert s.tildadas.len() == 1 && s.tildadas.contains_str("/x/b/clip.mp4")
+        assert ver(s, 100, 30).contains("Mandar 1 copia a la papelera")
+        bajar(mut s, 1)
+        enter(mut s)
+        let _ = s.al_teclear(tecla('s'), b"")
+        let .Some(.Limpiar { lista }) = s.pendiente else { assert false }
+        assert lista.len() == 1 && lista[0].ruta == "/x/b/clip.mp4" && lista[0].grupo.len() == 3
+        let _ = s.al_llegar(.Limpiado { numero: s.numero, sacadas: ["/x/b/clip.mp4"], liberado: 3000, avisos: [] })
+        assert s.vista == .Resultados && s.casos.len() == 3 && s.fila == 2
+        // Con todo destildado no hay nada que mandar.
+        enter(mut s)
+        let _ = s.al_teclear(tecla(terminal.KEY_UP), b"")
+        enter(mut s)
+        bajar(mut s, 1)
+        enter(mut s)
+        assert s.cartel is .None && s.aviso != ""
+    }
+}
+
+test "un grupo donde cada copia tiene algo propio no ofrece la papelera" {
+    provide { EntornoDePrueba, std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemProcess } {
+        let s = con_resultados()
+        // La sección de carpetas: las dos en rojo.
+        let _ = s.al_teclear(tecla(terminal.KEY_TAB), b"")
+        assert s.solapa == .Carpetas && s.visibles().len() == 1 && s.botones() == 0
+        // Angosta, la sección elegida se ve igual.
+        for _ in 0..4 {
+            assert ver(s, 30, 16).contains("▌${if s.solapa == .Todo { "Todo" } else if s.solapa == .Medios { "Videos" } else { s.solapa.nombre() }}")
+            let _ = s.al_teclear(tecla(terminal.KEY_TAB), b"")
+        }
+        let _ = s.al_teclear(tecla(' '), b"")
+        assert s.marcadas.len() == 0 && s.aviso != ""
+        enter(mut s)
+        assert s.vista == .Grupo && s.tildadas.len() == 0 && s.focos()[0] == .Cambios && !ver(s, 100, 30).contains("papelera")
+        let _ = s.al_teclear(tecla('p'), b"")
+        assert s.cartel is .None
+        enter(mut s)
+        let _ = s.al_llegar(.Detallado { numero: s.numero, texto: "\u{1b}[1muno\u{1b}[0m\n  nada" })
+        assert s.vista == .Detalle
+        // Esc vuelve de a un paso hasta salir.
+        for v in [linaje.Vista.Grupo, linaje.Vista.Resultados, linaje.Vista.Inicio] {
+            let _ = s.al_teclear(tecla(terminal.KEY_ESCAPE), b"")
+            assert s.vista == v
+        }
+    }
+}
+
+test "se pueden marcar varios grupos con espacio" {
+    provide { EntornoDePrueba, std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemProcess } {
+        let s = con_resultados()
+        assert !ver(s, 120, 30).contains("[ ]")
+        bajar(mut s, 1)
+        let _ = s.al_teclear(tecla(' '), b"")
+        assert s.marcadas.contains_str("/x/b/informe (1).pdf") && s.marcadas.len() == 1 && s.fila == 2
+        assert ver(s, 120, 30).contains("[x]") && ver(s, 120, 30).contains("Limpiar lo marcado: 1 copia")
+        assert s.para_limpiar().len() == 1
+        bajar(mut s, 5)
+        assert s.fila == 3 && ver(s, 80, 14).contains("Limpiar lo marcado") && ver(s, 44, 16).contains("Limpiar lo marcado")
+        // Esc primero desmarca y después vuelve.
+        let _ = s.al_teclear(tecla(terminal.KEY_ESCAPE), b"")
+        assert s.marcadas.len() == 0 && s.vista == .Resultados
+        let _ = s.al_teclear(tecla(terminal.KEY_ESCAPE), b"")
+        assert s.vista == .Inicio
+    }
+}
+
+test "antes de sacar una versión vieja se avisa, y el botón de todo lo idéntico no la lleva" {
+    provide { EntornoDePrueba, std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemProcess } {
+        let s = con_resultados()
+        let vieja = ficha("/x/b/informe viejo.pdf", true, .Verde, 700)
+        vieja.nivel = .Viejas
+        s.casos = [caso(.Documentos, [ficha("/x/a/informe.pdf", false, .Verde, 900), vieja])]
+        assert s.botones() == 0 && s.para_limpiar().len() == 0
+        enter(mut s)
+        assert s.vista == .Grupo
+        enter(mut s)
+        assert ver(s, 100, 30).contains("1 es una versión vieja")
+    }
+}
+
+test "un clic hace lo mismo que enter" {
+    provide { EntornoDePrueba, std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemProcess } {
+        let s = con_resultados()
+        s.pendiente = .None
+        let _ = s.al_llegar(.Clic { cual: 1 })
+        assert s.vista == .Grupo
+        let _ = s.al_llegar(.Clic { cual: s.foco })
+        assert s.cartel is .Some(_)
+        // Con la pregunta abierta, lo de atrás no contesta.
+        let _ = s.al_llegar(.Clic { cual: 0 })
+        assert s.cartel is .Some(_) && s.tildadas.len() == 1
+        let _ = s.al_llegar(.Solapa { cual: .Medios })
+        assert s.solapa == .Todo
+        let _ = s.al_llegar(.Boton { si: false })
+        assert s.cartel is .None && s.pendiente is .None && s.vista == .Grupo
+    }
+}
+
+test "el filtro busca en la ruta entera" {
+    provide { EntornoDePrueba, std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemProcess } {
+        let s = con_resultados()
+        let _ = s.al_teclear(tecla('/'), b"")
+        escribir(mut s, "c/clip")
+        assert s.visibles().len() == 1
+        // Escribiendo, la "p" y la "a" son letras y no órdenes.
+        escribir(mut s, "pa")
+        assert s.cartel is .None && s.marcadas.len() == 0 && s.filtro == "c/clippa"
+        let _ = s.al_teclear(tecla(terminal.KEY_ESCAPE), b"")
+        assert s.visibles().len() == 3
+    }
+}
+
+test "la pantalla se dibuja en cualquier tamaño" {
+    provide { EntornoDePrueba, std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemProcess } {
+        let s = con_resultados()
+        for (c, f) in [(20u16, 6u16), (40u16, 12u16), (80u16, 24u16), (200u16, 60u16)] {
+            assert ver(s, c, f).len() > 0
+            s.vista = .Ayuda
+            assert ver(s, c, f).len() > 0
+            s.vista = .Trabajando
+            assert ver(s, c, f).len() > 0
+            s.vista = .Inicio
+            assert ver(s, c, f).len() > 0
+            s.vista = .Grupo
+            assert ver(s, c, f).len() > 0
+            s.vista = .Resultados
+        }
+    }
+}
+
+test "el texto con colores se parte en renglones sin perder palabras" {
+    let l = linaje.en_tramos("  \u{1b}[33mPodés borrarla\u{1b}[0m si te quedás con la otra", 20)
+    assert l.len() == 3
+    let junto: str = ""
+    for r in l { for t in r { junto.push(t.s) } }
+    assert std.text.join([w.clone() for w in junto.split_whitespace()], " ") == "Podés borrarla si te quedás con la otra"
+    assert l[0][1].t == .Vieja
+}
+
+test "el inicio da la vuelta, avisa que sigue y cambia de idioma" {
+    provide { EntornoDePrueba, std.sys.Clock.Fixed, std.sys.SystemFs, std.sys.SystemProcess } {
+        let s = linaje.Pantalla.nueva()
+        assert !ver(s, 80, 24).contains("sigue abajo")
+        let _ = s.al_teclear(tecla(terminal.KEY_UP), b"")
+        assert s.opciones[s.elegida].titulo == "Salir" && ver(s, 100, 20).contains("Salir")
+        let _ = s.al_teclear(tecla(terminal.KEY_DOWN), b"")
+        assert s.elegida == 0
+        // La lista de adentro es más larga, y con Esc se vuelve a la primera.
+        let _ = s.al_teclear(tecla(terminal.KEY_DOWN), b"")
+        let _ = s.al_teclear(tecla(terminal.KEY_ENTER), b"")
+        assert s.menu == .Parte && ver(s, 100, 12).contains("sigue abajo") && !ver(s, 100, 60).contains("sigue abajo")
+        let _ = s.al_teclear(tecla(terminal.KEY_ESCAPE), b"")
+        assert s.menu == .Principal && s.opciones.len() <= 7
+        // La opción está en el otro idioma, que es el de quien la busca.
+        escribir(mut s, "english")
+        assert s.opciones.len() == 1 && !s.otro_idioma
+        assert s.al_teclear(tecla(terminal.KEY_ENTER), b"") is .Quit
+        assert s.otro_idioma
+        let t = linaje_en.Pantalla.nueva()
+        assert t.opciones[t.opciones.len() - 2].titulo == "Español"
+    }
+}
