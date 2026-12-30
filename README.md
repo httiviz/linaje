@@ -32,7 +32,7 @@ and put it anywhere: it is a single file and needs nothing else.
 | System | File | Needs |
 |---|---|---|
 | Windows 10 and 11 | `linaje-windows-x86_64.zip` | 64 bits |
-| Mac | `linaje-macos-arm64.tar.gz` | An Apple processor (M1 or newer) |
+| Mac | `linaje-macos-arm64.tar.gz` | An Apple processor (M1 or newer) and macOS 15 or newer |
 | Linux | `linaje-linux-x86_64.tar.gz` or `linaje-linux-arm64.tar.gz` | Ubuntu 22.04, Debian 12 or newer |
 
 The program is not signed. If you download it with a browser, Windows may ask before opening it: choose "More info" and

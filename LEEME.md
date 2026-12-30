@@ -32,7 +32,7 @@ y ponerlo donde quieras: es uno solo y no necesita nada más.
 | Sistema | Archivo | Necesita |
 |---|---|---|
 | Windows 10 y 11 | `linaje-windows-x86_64.zip` | 64 bits |
-| Mac | `linaje-macos-arm64.tar.gz` | Un procesador Apple (M1 o más nuevo) |
+| Mac | `linaje-macos-arm64.tar.gz` | Un procesador Apple (M1 o más nuevo) y macOS 15 o más nuevo |
 | Linux | `linaje-linux-x86_64.tar.gz` o `linaje-linux-arm64.tar.gz` | Ubuntu 22.04, Debian 12 o algo más nuevo |
 
 El programa no está firmado. Si lo bajás con el navegador, Windows puede preguntar antes de abrirlo: elegí "Más

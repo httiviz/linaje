@@ -40,8 +40,8 @@ if command -v sha256sum > /dev/null; then real="$(sha256sum "$paquete")"; else r
 [ -n "$esperada" ] && [ "${real%% *}" = "$esperada" ] || fallar "La descarga llegó dañada: probá de nuevo." "The download is damaged: try again."
 
 tar -xzf "$paquete"
-"./linaje-$para/linaje" --help > /dev/null || fallar "Linaje no arranca en este sistema. En Linux necesita glibc 2.34 o más nueva (Ubuntu 22.04, Debian 12)." \
-  "Linaje does not start on this system. On Linux it needs glibc 2.34 or newer (Ubuntu 22.04, Debian 12)."
+"./linaje-$para/linaje" --help > /dev/null || fallar "Linaje no arranca en este sistema. En Linux necesita glibc 2.34 o más nueva (Ubuntu 22.04, Debian 12); en Mac, macOS 15." \
+  "Linaje does not start on this system. On Linux it needs glibc 2.34 or newer (Ubuntu 22.04, Debian 12); on Mac, macOS 15."
 mkdir -p "$destino"
 # Con mv y no cp: si Linaje está abierto, no se le pisa el archivo.
 cp "linaje-$para/linaje" "$destino/.linaje-nuevo"

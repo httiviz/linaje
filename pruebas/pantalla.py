@@ -163,6 +163,8 @@ try:
     p.tecla("\x03")
     bien("ctrl+c también cierra", p.t.terminar(10) is not None)
     FILAS, COLUMNAS = 12, 40
+    # En Mac siguen en la papelera del sistema: hace falta otra copia para tener algo que mostrar.
+    poner("Descargas/tesis ñandú (1).txt", T, 50)
     p = Vista("--idioma", "es")
     v = p.hasta("Buscar")
     p.tecla(ENTER)

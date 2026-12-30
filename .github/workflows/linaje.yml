@@ -43,7 +43,7 @@ jobs:
         include:
           - { para: linux-x86_64, equipo: ubuntu-24.04 }
           - { para: linux-arm64, equipo: ubuntu-24.04-arm }
-          - { para: macos-arm64, equipo: macos-15 }
+          - { para: macos-arm64, equipo: macos-26 }
           - { para: windows-x86_64, equipo: windows-2025 }
     defaults:
       run:
@@ -222,7 +222,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        equipo: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025]
+        equipo: [ubuntu-24.04, ubuntu-24.04-arm, macos-26, windows-2025]
     env:
       LINAJE_VERSION: ${{ github.ref_name }}
       BASE: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.ref_name }}
