@@ -111,7 +111,7 @@ def main():
     aviso = "// Generado por herramientas/generar.py a partir de web/informe.html. No editar acá.\n"
     nuevos["plantilla.blood"] = aviso + plantilla(web, "linaje")
     nuevos["ingles/plantilla.blood"] = aviso + plantilla(pagina(web), "linaje_en")
-    viejos = [f for f in glob.glob("ingles/*.blood") if f not in nuevos]
+    viejos = [f for f in glob.glob("ingles/*.blood") if f.replace("\\", "/") not in nuevos]
     cambian = [f for f, s in nuevos.items() if not os.path.exists(f) or open(f, encoding="utf8").read() != s]
     if "--comprobar" in sys.argv:
         sys.exit(f"desactualizados: {cambian + viejos}. Corré herramientas/generar.py" if cambian or viejos else 0)
@@ -119,7 +119,7 @@ def main():
     for f in viejos:
         os.remove(f)
     for f in cambian:
-        open(f, "w", encoding="utf8").write(nuevos[f])
+        open(f, "w", encoding="utf8", newline="\n").write(nuevos[f])
     if "-v" in sys.argv:
         for es, en in perdidos:
             print("sin usar un dato:", es, "|", en)

@@ -18,6 +18,12 @@ concurrency:
 env:
   # La misma versión que dice package.blood. El código se compila con --opt 1: con más, esta versión puede equivocarse.
   BLOOD_VERSION: "0.0.26"
+  # Las huellas de lo que se baja y se ejecuta están escritas acá: si en el origen cambian algo, no se compila.
+  # La lista de huellas de la versión cubre el compilador de los cuatro sistemas.
+  BLOOD_COMMIT: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
+  BLOOD_SH_SHA256: "274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3"
+  BLOOD_PS1_SHA256: "1c80c4dfb0140b60b75ca2821d3651321e045806b4325b7913be9db40be9d156"
+  BLOOD_LISTA_SHA256: "52d9e93dadad7a858957e3ec37fc831cbd6251f8b777c04eb5026dcd41285f61"
   # Que ande en cualquier procesador de 64 bits, no solo en uno igual al de GitHub.
   BLOOD_CPU: generic
   LLVM_VERSION: "21.1.8"
@@ -52,8 +58,15 @@ jobs:
       - name: Blood (Linux y Mac)
         if: runner.os != 'Windows'
         run: |
-          curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD_VERSION/tools/install/install.sh" -o "$RUNNER_TEMP/blood.sh"
-          bash "$RUNNER_TEMP/blood.sh" --version "$BLOOD_VERSION"
+          cd "$RUNNER_TEMP"
+          paquete="blood-$BLOOD_VERSION-${{ matrix.para }}.tar.gz"
+          base="https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION"
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/anomalyco/blood/$BLOOD_COMMIT/tools/install/install.sh" -o blood.sh
+          curl -fsSL --retry 3 "$base/SHA256SUMS.txt" -o SHA256SUMS.txt
+          printf '%s  %s\n' "$BLOOD_SH_SHA256" blood.sh "$BLOOD_LISTA_SHA256" SHA256SUMS.txt | shasum -a 256 -c -
+          curl -fsSL --retry 3 "$base/$paquete" -o "$paquete"
+          # El instalador compara el paquete con la lista antes de abrirlo.
+          bash blood.sh --version "$BLOOD_VERSION" --archive "$PWD/$paquete" --checksums "$PWD/SHA256SUMS.txt"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
       - name: LLVM y Visual Studio (Windows)
@@ -90,8 +103,18 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/v$($env:BLOOD_VERSION)/tools/install/install.ps1" -OutFile "$env:RUNNER_TEMP\blood.ps1"
-          pwsh -NoProfile -File "$env:RUNNER_TEMP\blood.ps1" -Version $env:BLOOD_VERSION
+          $ErrorActionPreference = "Stop"
+          $ProgressPreference = "SilentlyContinue"
+          Set-Location $env:RUNNER_TEMP
+          $paquete = "blood-$($env:BLOOD_VERSION)-${{ matrix.para }}.zip"
+          $base = "https://github.com/anomalyco/blood/releases/download/v$($env:BLOOD_VERSION)"
+          Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/$($env:BLOOD_COMMIT)/tools/install/install.ps1" -OutFile blood.ps1
+          Invoke-WebRequest "$base/SHA256SUMS.txt" -OutFile SHA256SUMS.txt
+          if ((Get-FileHash blood.ps1 -Algorithm SHA256).Hash -ne $env:BLOOD_PS1_SHA256) { throw "el instalador de Blood no es el que esperaba" }
+          if ((Get-FileHash SHA256SUMS.txt -Algorithm SHA256).Hash -ne $env:BLOOD_LISTA_SHA256) { throw "la lista de huellas no es la que esperaba" }
+          Invoke-WebRequest "$base/$paquete" -OutFile $paquete
+          # El instalador compara el paquete con la lista antes de abrirlo.
+          pwsh -NoProfile -File blood.ps1 -Version $env:BLOOD_VERSION -ArchivePath "$PWD\$paquete" -ChecksumsPath "$PWD\SHA256SUMS.txt"
           if ($LASTEXITCODE -ne 0) { throw "no pude instalar Blood" }
           Join-Path $HOME ".blood\bin" | Out-File $env:GITHUB_PATH -Append -Encoding utf8
 
@@ -107,18 +130,7 @@ jobs:
           blood load .
           blood build --opt 1 linaje.main -o "linaje${{ runner.os == 'Windows' && '.exe' || '' }}"
 
-      - name: Pruebas del código
-        run: blood test
-
-      - name: Pruebas del programa
-        run: |
-          command -v python3 > /dev/null || python3() { python "$@"; }
-          git config --global init.defaultBranch main
-          python3 -m venv "$RUNNER_TEMP/python"
-          if [ "$RUNNER_OS" = Windows ]; then py="$RUNNER_TEMP/python/Scripts/python"; otro=pywinpty==3.1.2; else py="$RUNNER_TEMP/python/bin/python"; otro=; fi
-          "$py" -m pip install -q --only-binary :all: pillow==13.0.0 pyte==0.8.2 $otro
-          PYTHONUTF8=1 "$py" pruebas/todas.py 30
-
+      # Antes de instalar lo que usan las pruebas, para que nada de eso toque lo que se publica. Si después falla una prueba, no se publica.
       - name: Armar el paquete
         run: |
           d="linaje-${{ matrix.para }}"
@@ -139,6 +151,18 @@ jobs:
           name: linaje-${{ matrix.para }}
           path: paquete/*
           if-no-files-found: error
+
+      - name: Pruebas del código
+        run: blood test
+
+      - name: Pruebas del programa
+        run: |
+          command -v python3 > /dev/null || python3() { python "$@"; }
+          git config --global init.defaultBranch main
+          python3 -m venv "$RUNNER_TEMP/python"
+          if [ "$RUNNER_OS" = Windows ]; then py="$RUNNER_TEMP/python/Scripts/python"; otro=pywinpty==3.1.2; else py="$RUNNER_TEMP/python/bin/python"; otro=; fi
+          "$py" -m pip install -q --only-binary :all: pillow==13.0.0 pyte==0.8.2 $otro
+          PYTHONUTF8=1 "$py" pruebas/todas.py 30
 
   publicar:
     if: startsWith(github.ref, 'refs/tags/v')
