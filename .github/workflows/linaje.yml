@@ -161,6 +161,20 @@ jobs:
             docker run --rm --network none -v "$PWD/linaje:/linaje:ro" "$i" sh -c 'mkdir /root/a && seq 300 > /root/a/1.txt && cp /root/a/1.txt /root/a/2.txt && /linaje /root/a --json' | grep -q '"nivel":"libre"' && echo "$i: bien"
           done
 
+      - name: El instalador, con el paquete recién armado (Linux y Mac)
+        if: runner.os != 'Windows'
+        run: sh pruebas/instalador.sh "paquete/linaje-${{ matrix.para }}.tar.gz"
+
+      - name: El instalador en Windows PowerShell 5
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: .\pruebas\instalador.ps1 paquete\linaje-${{ matrix.para }}.zip
+
+      - name: El instalador en PowerShell 7
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .\pruebas\instalador.ps1 paquete\linaje-${{ matrix.para }}.zip
+
       - name: Pruebas del código
         run: blood test
 
