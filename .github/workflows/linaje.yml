@@ -41,6 +41,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { para: linux-x86_64, equipo: ubuntu-24.04 }
+          - { para: linux-arm64, equipo: ubuntu-24.04-arm }
+          - { para: macos-arm64, equipo: macos-15 }
           - { para: windows-x86_64, equipo: windows-2025 }
     defaults:
       run:
@@ -151,6 +154,13 @@ jobs:
           path: paquete/*
           if-no-files-found: error
 
+      - name: Anda en sistemas más viejos (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          for i in ubuntu:22.04 debian:12-slim; do
+            docker run --rm --network none -v "$PWD/linaje:/linaje:ro" "$i" sh -c 'mkdir /root/a && seq 300 > /root/a/1.txt && cp /root/a/1.txt /root/a/2.txt && /linaje /root/a --json' | grep -q '"nivel":"libre"' && echo "$i: bien"
+          done
+
       - name: Pruebas del código
         run: blood test
 
@@ -161,7 +171,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/python"
           if [ "$RUNNER_OS" = Windows ]; then py="$RUNNER_TEMP/python/Scripts/python"; otro=pywinpty==3.1.2; else py="$RUNNER_TEMP/python/bin/python"; otro=; fi
           "$py" -m pip install -q --only-binary :all: pillow==13.0.0 pyte==0.8.2 $otro
-          PYTHONUTF8=1 "$py" pruebas/todas.py 30
+          PYTHONUTF8=1 "$py" pruebas/todas.py ${{ runner.os == 'Windows' && 70 || 30 }}
 
   publicar:
     if: startsWith(github.ref, 'refs/tags/v')

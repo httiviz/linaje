@@ -173,6 +173,9 @@ try:
             z.writestr("[Content_Types].xml", "<Types/>")
             z.writestr("xl/sharedStrings.xml", "<sst><si><t>" + "a" * 3_000_000 + n + "</t></si></sst>")
             z.writestr("xl/worksheets/sheet1.xml", "<worksheet><sheetData>" + '<row><c t="s"><v>0</v></c></row>' * 200_000 + "</sheetData></worksheet>")
+    # Con la misma fecha: si no, la más vieja se avisa como "parece una versión vieja, abrilo antes de borrarlo".
+    for n in ("bomba.docx", "bomba2.docx", "tabla.xlsx", "tabla2.xlsx"):
+        os.utime(os.path.join(raiz, n), (T0, T0))
     t = time.time()
     c = ver("bomba.docx", "bomba2.docx") + ver("tabla.xlsx", "tabla2.xlsx")
     revisar("un archivo trampa no la cuelga ni se ofrece borrar", time.time() - t < 20 and all(x["nivel"] == "unica" for x in c), c)
